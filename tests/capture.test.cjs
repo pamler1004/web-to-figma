@@ -186,3 +186,42 @@ test("small document overflow does not take priority over the main scroll area",
   assert.equal(Math.max(...page.innerScrolls), 1600);
   assert.deepEqual(page.scrolls, []);
 });
+
+test("explicit scroll area is used even when the document can also scroll", async () => {
+  const page = makePage({ height: 3600, inner: true, scrollY: 180 });
+  await page.runner.capturePage({ mode: "running", wait: async () => {} }, undefined, { area: page.feed });
+  assert.equal(page.serialized.target, page.feed);
+  assert.equal(Math.max(...page.innerScrolls), 1600);
+  assert.equal(page.feed.scrollTop, 70);
+  assert.equal(page.window.scrollY, 180);
+  assert.deepEqual(page.scrolls, []);
+});
+
+test("canceling a scroll capture restores the position without exporting", async () => {
+  const page = makePage({ height: 800, inner: true });
+  const control = page.runner.createScrollControl();
+  const job = page.runner.capturePage(control, undefined, { area: page.feed });
+  control.cancel();
+  await assert.rejects(job, { name: "AbortError" });
+  assert.equal(page.feed.scrollTop, 70);
+  assert.equal(page.serialized, undefined);
+});
+
+test("capture screen uses viewport coordinates and preserves the current scroll", async () => {
+  const page = makePage({ scrollY: 1300 });
+  await page.runner.captureScreen();
+  const { options, scrollY } = page.serialized;
+  assert.equal(scrollY, 1300);
+  assert.deepEqual({ ...options.bounds }, { left: 0, top: 0, right: 1000, bottom: 800 });
+
+  const body = { tag: "BODY", rect: { x: 8, y: -1292, width: 984, height: 3584 }, styles: {} };
+  const root = { rect: { x: 0, y: -1300, width: 1000, height: 3600 }, styles: {}, childNodes: [body] };
+  const result = { root, viewportRect: {}, documentRect: {} };
+  options.transform(result);
+  assert.equal(result.viewportRect.height, 800);
+  assert.equal(result.documentRect.width, 1000);
+  assert.equal(root.rect.y, 0);
+  assert.equal(body.rect.y, 0);
+  assert.equal(body.rect.height, 800);
+  assert.deepEqual(page.scrolls, []);
+});

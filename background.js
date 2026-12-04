@@ -161,7 +161,30 @@ chrome.action.onClicked.addListener(async (tab) => {
   }
 });
 
+let tabActivation = 0;
+let nextPreviewTime = 0;
+chrome.tabs.onActivated.addListener(() => { tabActivation++; });
+
+async function capturePreview({ id, windowId, url }) {
+  const activation = tabActivation;
+  const now = Date.now();
+  const turn = Math.max(now, nextPreviewTime);
+  nextPreviewTime = turn + 520; // Chrome allows two visible-tab captures per second.
+  if (turn > now) await new Promise((resolve) => setTimeout(resolve, turn - now));
+  if (activation !== tabActivation) return null;
+  const before = await chrome.tabs.get(id);
+  if (!before.active || before.windowId !== windowId || before.url !== url || before.pendingUrl) return null;
+  const image = await chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 65 });
+  const after = await chrome.tabs.get(id);
+  return after.active && after.windowId === windowId && after.url === url
+    && !after.pendingUrl && activation === tabActivation ? image : null;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "FIGMA_CAPTURE_PREVIEW" && sender.tab?.id && sender.frameId === 0) {
+    capturePreview({ ...sender.tab, url: sender.url }).then(sendResponse, () => sendResponse(null));
+    return true;
+  }
   if (message?.type === "FIGMA_CAPTURE_FETCH_ASSET" && sender.tab && sender.frameId === 0) {
     proxyFetchAsset(message.url).then(sendResponse);
     return true;

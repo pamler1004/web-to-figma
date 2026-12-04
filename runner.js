@@ -5,6 +5,21 @@
   const MAX_BOTTOM_CHECKS = 4;
   const ASSET_READY_TIMEOUT_MS = 2000;
 
+  function canScrollVertically(element) {
+    return element.clientHeight > 0
+      && element.scrollHeight - element.clientHeight > 1
+      && /^(auto|scroll|overlay)$/.test(window.getComputedStyle(element).overflowY);
+  }
+
+  function scrollAreaFor(element) {
+    const root = document.scrollingElement || document.documentElement;
+    while (element && element !== root && element !== document.body) {
+      if (canScrollVertically(element)) return element;
+      element = element.parentElement || element.getRootNode?.().host;
+    }
+    return null;
+  }
+
   function findScrollArea() {
     const root = document.scrollingElement || document.documentElement;
     const rootOverflow = window.getComputedStyle(root).overflowY;
@@ -33,8 +48,8 @@
           if (!scrollable.has(element)) {
             scrollable.set(element, element.clientHeight >= window.innerHeight * 0.45
               && element.clientWidth >= window.innerWidth * 0.3
-              && element.scrollHeight - element.clientHeight > Math.max(1, rootTravel)
-              && /^(auto|scroll|overlay)$/.test(window.getComputedStyle(element).overflowY));
+              && element.scrollHeight - element.clientHeight > rootTravel
+              && canScrollVertically(element));
           }
           if (scrollable.get(element)) {
             hits.set(element, (hits.get(element) || 0) + (x === 0.5 ? 2 : 1));
@@ -73,7 +88,7 @@
     let mode = "running";
     let wake;
     function setMode(next) {
-      if (mode === "stopped") return;
+      if (mode === "stopped" || mode === "canceled") return;
       mode = next;
       wake?.();
     }
@@ -82,6 +97,7 @@
       pause: () => setMode("paused"),
       resume: () => setMode("running"),
       stop: () => setMode("stopped"),
+      cancel: () => setMode("canceled"),
       wait(ms) {
         return new Promise((resolve) => {
           const timer = ms === undefined ? undefined : setTimeout(() => wake(), ms);
@@ -95,7 +111,15 @@
     };
   }
 
-  async function preparePage(control, scroller) {
+  function checkCanceled(control) {
+    if (control.mode !== "canceled") return;
+    const error = new Error("已取消采集");
+    error.name = "AbortError";
+    throw error;
+  }
+
+  async function preparePage(control, scroller, onProgress) {
+    checkCanceled(control);
     const initialHeight = scroller.height;
     if (initialHeight <= scroller.viewportHeight) return;
 
@@ -106,6 +130,7 @@
     let bottomChecks = 0;
     let hasGrown = false;
     while (true) {
+      checkCanceled(control);
       const height = scroller.height;
       hasGrown ||= height > initialHeight;
       reached = Math.max(reached, Math.ceil(scroller.top + scroller.viewportHeight));
@@ -116,6 +141,7 @@
       }
 
       const bottom = Math.max(0, height - scroller.viewportHeight);
+      onProgress?.(Math.min(height, reached), scroller.top >= bottom - 1);
       if (scroller.top >= bottom - 1) {
         if (settledHeight === height) return;
         if (bottomChecks >= MAX_BOTTOM_CHECKS) return Math.min(height, reached);
@@ -180,10 +206,11 @@
     }
   }
 
-  async function waitForAssetsReady(images, limitHeight) {
+  async function waitForAssetsReady(images, limitHeight, bounds) {
     const pending = images.filter((image) => !image.closest("[data-h2d-ignore='true']")
       && !image.complete
-      && (limitHeight === undefined || image.getBoundingClientRect().top < limitHeight));
+      && (limitHeight === undefined || image.getBoundingClientRect().top < limitHeight)
+      && (!bounds || intersect(bounds, image.getBoundingClientRect())));
     const lazy = pending.filter((image) => !image.complete && image.loading === "lazy");
     for (const image of lazy) image.loading = "eager";
 
@@ -216,17 +243,60 @@
     root.styles.overflowY = contentHeight < area.scrollHeight ? "hidden" : "visible";
   }
 
-  async function capturePage(control, onSerialize = () => {}) {
-    const area = findScrollArea();
+  function viewportBounds() {
+    return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+  }
+
+  function intersect(a, b) {
+    const left = Math.max(a.left, b.left);
+    const top = Math.max(a.top, b.top);
+    const right = Math.min(a.right, b.right);
+    const bottom = Math.min(a.bottom, b.bottom);
+    return right > left && bottom > top ? { left, top, right, bottom } : null;
+  }
+
+  function visibleBounds(element) {
+    const viewport = viewportBounds();
+    return element ? intersect(viewport, element.getBoundingClientRect()) : viewport;
+  }
+
+  function sizeViewportCapture(result, bounds) {
+    const { root } = result;
+    const width = bounds.right;
+    const height = bounds.bottom;
+    const size = { x: 0, y: 0, width, height };
+    Object.assign(result.viewportRect, size);
+    Object.assign(result.documentRect, size);
+    resizeNodeHeight(root, height, true);
+    Object.assign(root.rect, size, { cssWidth: width });
+    root.styles.overflowX = "hidden";
+
+    const body = root.childNodes?.find((node) => node.tag === "BODY");
+    if (body) {
+      const { x, y, width: bodyWidth, height: bodyHeight } = body.rect;
+      const area = intersect(bounds, { left: x, top: y, right: x + bodyWidth, bottom: y + bodyHeight });
+      if (area) {
+        resizeNodeHeight(body, area.bottom - area.top, false);
+        Object.assign(body.rect, { x: area.left, y: area.top, width: area.right - area.left });
+      }
+    }
+  }
+
+  async function capturePage(control, onSerialize = () => {}, {
+    area = findScrollArea(), onProgress, onPreview,
+  } = {}) {
+    if (area?.isConnected === false) throw new Error("滚动区已从网页移除，请重新选择。");
     const scroller = createScroller(area);
     const { top, left } = scroller;
     try {
-      const limitHeight = await preparePage(control, scroller);
+      const limitHeight = await preparePage(control, scroller, onProgress);
+      if (area?.isConnected === false) throw new Error("滚动区已从网页移除，请重新选择。");
       onSerialize(limitHeight);
       if (scroller.top || scroller.left) scroller.move(0);
       const clipBottom = area && limitHeight !== undefined
         ? area.getBoundingClientRect().top + area.clientTop + limitHeight
         : limitHeight;
+      if (onPreview) await onPreview(visibleBounds(area));
       return await window.webToFigmaEngine.serialize(area || document, {
         limitHeight: clipBottom,
         waitForAssetsReady,
@@ -240,6 +310,15 @@
     }
   }
 
+  function captureScreen() {
+    const bounds = viewportBounds();
+    return window.webToFigmaEngine.serialize(document, {
+      bounds,
+      waitForAssetsReady,
+      transform: (result) => sizeViewportCapture(result, bounds),
+    });
+  }
+
   function captureElement(element) {
     return window.webToFigmaEngine.serialize(element, {
       waitForAssetsReady,
@@ -247,5 +326,8 @@
     });
   }
 
-  window.webToFigmaRunner = { createScrollControl, capturePage, captureElement, sizeCapture };
+  window.webToFigmaRunner = {
+    createScrollControl, capturePage, captureScreen, captureElement, sizeCapture,
+    findScrollArea, scrollAreaFor, visibleBounds,
+  };
 })();

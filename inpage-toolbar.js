@@ -4,6 +4,8 @@
   const STORAGE_PROXY_KEY = "enableAssetProxyFetch";
   const STORAGE_CONCURRENCY_KEY = "proxyFetchConcurrency";
   const DEFAULT_CONCURRENCY = "8";
+  const MAX_RESULTS = 6;
+  const HISTORY_BUDGET = 48 * 1024 * 1024;
   const ALLOWED = new Set(["4", "6", "8", "10", "12", "16", "20"]);
 
   function normalize(value) {
@@ -38,7 +40,8 @@
         box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         color: #111827;
-        overflow: hidden;
+        max-height: calc(100vh - 32px);
+        overflow: auto;
       }
       #${ROOT_ID} * { box-sizing: border-box; }
       #${ROOT_ID} .bar {
@@ -146,8 +149,17 @@
       }
       #${ROOT_ID} .secondary:hover { background: #e5e7eb; }
       #${ROOT_ID} .actions:not(.hidden) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #${ROOT_ID} .entry-actions { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+      #${ROOT_ID} .result { border-top: 1px solid #e5e7eb; display: grid; gap: 8px; padding-top: 10px; }
+      #${ROOT_ID} .preview canvas { display: block; width: 100%; height: auto; max-height: 140px; object-fit: contain; background: #f3f4f6; border-radius: 8px; }
+      #${ROOT_ID} .preview { display: grid; gap: 5px; }
+      #${ROOT_ID} .tray { display: flex; gap: 6px; overflow-x: auto; padding: 2px; }
+      #${ROOT_ID} .tray button { flex: 0 0 auto; background: #f3f4f6; color: #374151; border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+      #${ROOT_ID} .tray button[aria-pressed="true"] { border-color: #2563eb; color: #1d4ed8; }
+      #${ROOT_ID} .scope { display: grid; gap: 8px; }
       #${ROOT_ID} .status { overflow-wrap: anywhere; line-height: 1.4; }
-      #${ROOT_ID} .hidden { display: none !important; }
+      .outline { position: fixed; z-index: 2147483646; pointer-events: none; border: 2px solid #2563eb; box-sizing: border-box; background: rgb(37 99 235 / 8%); }
+      .hidden { display: none !important; }
     `);
     return style;
   }
@@ -184,24 +196,39 @@
       class: "row hidden", id: "figmaConcurrencyRow",
     }, "图片采集并发", concurrency);
 
-    const actions = createElement("div", { class: "actions", id: "figmaCaptureActions" },
-      createButton("figmaCaptureBtn", "采集整页"), createButton("figmaSelectBtn", "选取元素", "secondary"));
+    const actions = createElement("div", { class: "actions entry-actions", id: "figmaCaptureActions" },
+      createButton("figmaScreenBtn", "当前屏"),
+      createButton("figmaSelectBtn", "选取元素", "secondary"),
+      createButton("figmaCaptureBtn", "滚动采集", "secondary"));
+    const scope = createElement("section", { class: "scope hidden", id: "figmaScope", "aria-label": "滚动范围" },
+      createElement("p", { class: "hint", id: "figmaScopeLabel" }),
+      createElement("div", { class: "actions" },
+        createButton("figmaPickScope", "更换滚动区", "secondary"), createButton("figmaStartScroll", "开始滚动")),
+      createButton("figmaCloseScope", "返回", "secondary"));
     const scrollActions = createElement("div", { class: "actions hidden", id: "figmaScrollActions" },
-      createButton("figmaPauseBtn", "暂停滚动", "secondary"), createButton("figmaStopBtn", "停止并采集"));
+      createButton("figmaPauseBtn", "暂停滚动", "secondary"), createButton("figmaStopBtn", "停止并采集"),
+      createButton("figmaCancelScroll", "取消采集", "secondary"));
     const status = createElement("p", { class: "hint status hidden", role: "status", "aria-live": "polite" });
-    const hint = createElement("p", { class: "hint" }, "开启后由插件拉取图片，可减少丢图，但采集会变慢。");
-    const body = createElement("div", { class: "body" }, proxy, concurrencyRow, hint, actions,
-      scrollActions, createButton("figmaRetryCopyBtn", "重新复制", "hidden"), status);
+    const result = createElement("section", { class: "result hidden", "aria-label": "采集结果" },
+      createElement("div", { class: "tray", role: "group", "aria-label": "本页采集记录" }),
+      createElement("div", { class: "preview" }),
+      createElement("p", { class: "hint", id: "figmaResultDetails" }),
+      createButton("figmaRetryCopyBtn", "重新复制"));
+    const hint = createElement("p", { class: "hint" }, "跨域图片加载失败时可开启代理。");
+    const body = createElement("div", { class: "body" }, actions, scope, scrollActions, status, result,
+      createElement("details", {},
+        createElement("summary", { class: "hint" }, "图片设置"), proxy, concurrencyRow, hint));
     return createElement("section", { id: ROOT_ID }, header, body);
   }
 
   const host = document.createElement("div");
   host.id = HOST_ID;
   host.setAttribute("data-h2d-ignore", "true");
-  const shadow = host.attachShadow({ mode: "open" });
+  const shadow = host.attachShadow({ mode: "closed" });
   const root = createToolbar();
   shadow.adoptedStyleSheets = [createStyle()];
-  shadow.append(root);
+  const outline = createElement("div", { class: "outline hidden", "aria-hidden": "true" });
+  shadow.append(outline, root);
   document.documentElement.appendChild(host);
   window.webToFigmaPanel = host;
 
@@ -210,16 +237,27 @@
   const concurrency = root.querySelector("#figmaProxyConcurrency");
   const concurrencyRow = root.querySelector("#figmaConcurrencyRow");
   const actions = root.querySelector("#figmaCaptureActions");
+  const scope = root.querySelector("#figmaScope");
+  const scopeLabel = root.querySelector("#figmaScopeLabel");
   const scrollActions = root.querySelector("#figmaScrollActions");
   const pause = root.querySelector("#figmaPauseBtn");
   const stop = root.querySelector("#figmaStopBtn");
-  const retryCopy = root.querySelector("#figmaRetryCopyBtn");
+  const cancel = root.querySelector("#figmaCancelScroll");
+  const copyButton = root.querySelector("#figmaRetryCopyBtn");
+  const result = root.querySelector(".result");
+  const tray = root.querySelector(".tray");
+  const preview = root.querySelector(".preview");
+  const details = root.querySelector("#figmaResultDetails");
   const status = root.querySelector(".status");
   const runner = window.webToFigmaRunner;
+  const engine = window.webToFigmaEngine;
+  const history = window.webToFigmaHistory ||= { entries: [], selected: null, sequence: 0 };
+  const listeners = new AbortController();
   let control;
-  let clipboardHtml;
-  let partialCapture = false;
-  let missingAssets = 0;
+  let area;
+  let choosingScope = false;
+  let busy = false;
+  let copying = false;
   let settingsWrite = Promise.resolve();
 
   function showStatus(message) {
@@ -227,24 +265,139 @@
     status.classList.toggle("hidden", !message);
   }
 
-  function setBusy(busy) {
-    close.disabled = toggle.disabled = concurrency.disabled = busy;
-    actions.classList.toggle("hidden", busy);
-    retryCopy.classList.toggle("hidden", busy || !clipboardHtml);
+  function updateControls() {
+    close.disabled = toggle.disabled = concurrency.disabled = busy || copying;
+    actions.classList.toggle("hidden", busy || choosingScope);
+    scope.classList.toggle("hidden", busy || !choosingScope);
+    result.classList.toggle("hidden", busy || !history.selected);
+    actions.inert = scope.inert = tray.inert = copying;
+    copyButton.disabled = copying;
   }
 
-  async function writeClipboard() {
+  function showScopeOutline() {
+    const bounds = choosingScope && !busy && runner.visibleBounds(area);
+    outline.classList.toggle("hidden", !bounds);
+    if (bounds) {
+      const inset = area ? 0 : 2;
+      const { left, top, right, bottom } = bounds;
+      Object.assign(outline.style, {
+        left: `${left + inset}px`, top: `${top + inset}px`,
+        width: `${Math.max(0, right - left - inset * 2)}px`,
+        height: `${Math.max(0, bottom - top - inset * 2)}px`,
+      });
+    }
+  }
+
+  function updateScope() {
+    const name = area && (area.getAttribute("aria-label")?.trim() || (area.id && `#${area.id}`) || area.localName);
+    scopeLabel.textContent = name ? `滚动范围 · ${name.slice(0, 75)}` : "滚动范围 · 整个网页";
+    updateControls();
+    showScopeOutline();
+  }
+
+  function dimensions(entry) {
+    return `${Math.round(entry.width)} × ${Math.round(entry.height)} px`;
+  }
+
+  function renderHistory() {
+    tray.replaceChildren();
+    preview.replaceChildren();
+    const { entries, selected } = history;
+    if (!selected) return;
+    for (const entry of entries) {
+      const button = createElement("button", {
+        type: "button",
+        "aria-pressed": String(entry === selected),
+        "aria-label": `第 ${entry.number} 次采集 · ${entry.label} · ${dimensions(entry)}`,
+      }, `${entry.number} · ${entry.label}`);
+      button.addEventListener("click", () => {
+        history.selected = entry;
+        showStatus("");
+        renderHistory();
+        tray.querySelector('[aria-pressed="true"]')?.focus();
+      });
+      tray.append(button);
+    }
+
+    const caption = selected.thumbnail ? (selected.label === "当前屏" ? "采集预览" : "可见部分预览") : "预览暂不可用";
+    if (selected.thumbnail) preview.append(selected.thumbnail);
+    preview.append(createElement("span", { class: "hint" }, caption));
+    const summary = [dimensions(selected), selected.limitReason,
+      selected.missingAssets ? `${selected.missingAssets} 项素材缺失` : ""].filter(Boolean);
+    const fonts = selected.fonts.slice(0, 3).join("、");
+    if (fonts) summary.push(`网页字体 ${fonts}${selected.fonts.length > 3 ? " 等" : ""}`);
+    details.textContent = summary.join(" · ");
+  }
+
+  function rememberCapture(capture) {
+    const entry = { ...capture, number: ++history.sequence };
+    history.entries.unshift(entry);
+    let bytes = entry.html.size;
+    let length = 1;
+    while (length < MAX_RESULTS && length < history.entries.length) {
+      bytes += history.entries[length].html.size;
+      if (bytes > HISTORY_BUDGET) break;
+      length++;
+    }
+    history.entries.length = length;
+    history.selected = entry;
+    renderHistory();
+  }
+
+  async function captureThumbnail(bounds) {
+    if (!bounds || document.visibilityState !== "visible" || !document.hasFocus()) return null;
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const oldVisibility = root.style.visibility;
+    root.style.visibility = "hidden";
+    try {
+      // Wait for the hidden panel and the current scroll offset to be painted.
+      const painted = await new Promise((resolve) => {
+        const timeout = setTimeout(() => resolve(false), 200);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          clearTimeout(timeout);
+          resolve(true);
+        }));
+      });
+      if (!painted || !document.hasFocus()) return null;
+      const image = await chrome.runtime.sendMessage({ type: "FIGMA_CAPTURE_PREVIEW" });
+      if (!image || viewportWidth !== window.innerWidth || viewportHeight !== window.innerHeight) return null;
+      const bytes = Uint8Array.from(atob(image.slice(image.indexOf(",") + 1)), (value) => value.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+      try {
+        const scaleX = bitmap.width / viewportWidth;
+        const scaleY = bitmap.height / viewportHeight;
+        const width = bounds.right - bounds.left;
+        const height = bounds.bottom - bounds.top;
+        const scale = Math.min(1, 560 / width, 300 / height);
+        const canvas = createElement("canvas", { role: "img", "aria-label": "已采集网页的预览" });
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        canvas.getContext("2d").drawImage(bitmap, bounds.left * scaleX, bounds.top * scaleY,
+          width * scaleX, height * scaleY, 0, 0, canvas.width, canvas.height);
+        return canvas;
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      return null;
+    } finally {
+      root.style.visibility = oldVisibility;
+    }
+  }
+
+  async function writeClipboard(html) {
     if (!document.hasFocus()) throw new Error("请回到采集页面后重新复制。");
     if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
-      await navigator.clipboard.write([new ClipboardItem({ "text/html": clipboardHtml })]);
+      await navigator.clipboard.write([new ClipboardItem({ "text/html": html })]);
       return;
     }
 
-    const html = await clipboardHtml.text();
+    const text = await html.text();
     const onCopy = (event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
-      event.clipboardData.setData("text/html", html);
+      event.clipboardData.setData("text/html", text);
     };
     window.addEventListener("copy", onCopy, { capture: true, once: true });
     try {
@@ -255,60 +408,119 @@
   }
 
   async function copyCapture() {
+    const entry = history.selected;
+    if (!entry || copying) return;
+    copying = true;
+    updateControls();
     try {
-      await writeClipboard();
-      clipboardHtml = undefined;
-      const copied = partialCapture ? "已复制滚动到达的范围。" : "已复制。";
-      const missing = missingAssets ? ` 有 ${missingAssets} 项素材未能采集。` : "";
+      await writeClipboard(entry.html);
+      const copied = entry.partial ? "已复制滚动到达的范围。" : "已复制。";
+      const missing = entry.missingAssets ? ` 有 ${entry.missingAssets} 项素材未能采集。` : "";
       showStatus(`${copied}回到 Figma 粘贴。${missing}`);
     } catch (error) {
       showStatus(`复制失败 · ${error.message}`);
+    } finally {
+      copying = false;
+      updateControls();
     }
   }
 
-  async function runCapture(selectElement) {
-    clipboardHtml = undefined;
-    partialCapture = false;
-    setBusy(true);
+  async function runCapture(mode) {
+    if (busy || copying) return;
+    busy = true;
+    choosingScope = false;
+    updateControls();
+    showScopeOutline();
     showStatus("");
+    let thumbnail;
+    let partial = false;
+    let limitReason;
     try {
       await settingsWrite;
-      if (selectElement) {
+      let capture;
+      let label;
+      if (mode === "element") {
         host.hidden = true;
-        const element = await window.webToFigmaEngine.pickElement();
+        const element = await engine.pickElement();
         host.hidden = false;
         if (!element) return;
+        label = "元素";
         showStatus("正在采集选中的元素…");
-        ({ html: clipboardHtml, missingAssets } = await runner.captureElement(element));
+        thumbnail = await captureThumbnail(runner.visibleBounds(element));
+        capture = await runner.captureElement(element);
+      } else if (mode === "screen") {
+        label = "当前屏";
+        showStatus("正在采集当前屏…");
+        thumbnail = await captureThumbnail(runner.visibleBounds());
+        capture = await runner.captureScreen();
       } else {
+        label = area ? "滚动区" : "整页";
         control = runner.createScrollControl();
         pause.textContent = "暂停滚动";
-        stop.disabled = false;
+        pause.disabled = stop.disabled = cancel.disabled = false;
         scrollActions.classList.remove("hidden");
         showStatus("正在滚动加载页面…");
-        ({ html: clipboardHtml, missingAssets } = await runner.capturePage(control, (limitHeight) => {
-          partialCapture = limitHeight !== undefined;
+        capture = await runner.capturePage(control, (limitHeight) => {
+          partial = limitHeight !== undefined;
+          if (partial) limitReason = control.mode === "stopped" ? "已采集到停止位置" : "已达到自动滚动上限";
           scrollActions.classList.add("hidden");
           showStatus("正在生成可粘贴的图层…");
-        }));
+        }, {
+          area,
+          onProgress(height, atBottom) {
+            showStatus(`已覆盖 ${height} px · ${atBottom ? "正在等待新内容" : "正在向下滚动"}`);
+          },
+          async onPreview(bounds) { thumbnail = await captureThumbnail(bounds); },
+        });
       }
+      rememberCapture({ ...capture, label, partial, limitReason, thumbnail });
       await copyCapture();
     } catch (error) {
-      showStatus(`采集失败 · ${error.message}`);
+      showStatus(error.name === "AbortError" ? "已取消采集，滚动位置已恢复。" : `采集失败 · ${error.message}`);
     } finally {
       host.hidden = false;
       control = undefined;
       scrollActions.classList.add("hidden");
-      setBusy(false);
+      busy = false;
+      updateControls();
     }
   }
 
   close.addEventListener("click", () => {
+    listeners.abort();
     host.remove();
     delete window.webToFigmaPanel;
   });
-  root.querySelector("#figmaCaptureBtn").addEventListener("click", () => runCapture(false));
-  root.querySelector("#figmaSelectBtn").addEventListener("click", () => runCapture(true));
+  window.addEventListener("resize", showScopeOutline, { signal: listeners.signal });
+  window.addEventListener("scroll", showScopeOutline, { capture: true, signal: listeners.signal });
+  root.querySelector("#figmaScreenBtn").addEventListener("click", () => runCapture("screen"));
+  root.querySelector("#figmaSelectBtn").addEventListener("click", () => runCapture("element"));
+  root.querySelector("#figmaCaptureBtn").addEventListener("click", () => {
+    host.hidden = true;
+    try {
+      area = runner.findScrollArea();
+    } finally {
+      host.hidden = false;
+    }
+    choosingScope = true;
+    showStatus("");
+    updateScope();
+  });
+  root.querySelector("#figmaPickScope").addEventListener("click", async () => {
+    host.hidden = true;
+    try {
+      const picked = await engine.pickElement((element) => runner.scrollAreaFor(element) || document.documentElement);
+      if (picked) area = runner.scrollAreaFor(picked);
+    } finally {
+      host.hidden = false;
+      updateScope();
+    }
+  });
+  root.querySelector("#figmaCloseScope").addEventListener("click", () => {
+    choosingScope = false;
+    updateScope();
+  });
+  root.querySelector("#figmaStartScroll").addEventListener("click", () => runCapture("scroll"));
   pause.addEventListener("click", () => {
     if (control.mode === "paused") {
       control.resume();
@@ -317,18 +529,20 @@
     } else {
       control.pause();
       pause.textContent = "继续滚动";
-      showStatus("已暂停。可以继续滚动，或采集目前的范围。");
+      showStatus("已暂停。可继续滚动或采集已到达的范围。");
     }
   });
   stop.addEventListener("click", () => {
-    stop.disabled = true;
+    pause.disabled = stop.disabled = cancel.disabled = true;
     control.stop();
   });
-  retryCopy.addEventListener("click", async () => {
-    setBusy(true);
-    await copyCapture();
-    setBusy(false);
+  cancel.addEventListener("click", () => {
+    pause.disabled = stop.disabled = cancel.disabled = true;
+    control.cancel();
   });
+  copyButton.addEventListener("click", copyCapture);
+  renderHistory();
+  updateControls();
 
   function saveSetting(values) {
     settingsWrite = chrome.storage.local.set(values).catch((error) => {
