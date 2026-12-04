@@ -293,7 +293,7 @@
 
   function updateScope() {
     const name = area && (area.getAttribute("aria-label")?.trim() || (area.id && `#${area.id}`) || area.localName);
-    scopeLabel.textContent = name ? `滚动范围 · ${name.slice(0, 75)}` : "滚动范围 · 整个网页";
+    scopeLabel.textContent = name ? `滚动范围 · ${name.slice(0, 75)}` : "采集范围 · 整个网页";
     updateControls();
     showScopeOutline();
   }
@@ -466,11 +466,13 @@
         pause.disabled = stop.disabled = cancel.disabled = false;
         scrollActions.classList.remove("hidden");
         showStatus("正在滚动加载页面…");
-        capture = await runner.capturePage(control, (limitHeight) => {
+        capture = await runner.capturePage(control, (limitHeight, canScroll) => {
           partial = limitHeight !== undefined;
           if (partial) limitReason = control.mode === "stopped" ? "已采集到停止位置" : "已达到自动滚动上限";
           scrollActions.classList.add("hidden");
-          showStatus("正在生成可粘贴的图层…");
+          showStatus(canScroll
+            ? "正在生成可粘贴的图层…"
+            : "当前页没有可滚动的内容，正在生成图层…");
         }, {
           area,
           onProgress(height, atBottom) {

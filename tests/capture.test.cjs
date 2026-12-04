@@ -225,3 +225,32 @@ test("capture screen uses viewport coordinates and preserves the current scroll"
   assert.equal(body.rect.height, 800);
   assert.deepEqual(page.scrolls, []);
 });
+
+test("whole-page capture scrolls the inner feed and expands it inside the exported shell", async () => {
+  const page = makePage({ height: 800, inner: true });
+  await page.runner.capturePage({ mode: "running", wait: async () => {} }, undefined, { area: null });
+  assert.notEqual(page.serialized.target, page.feed);
+  assert.equal(Math.max(...page.innerScrolls), 1600);
+  assert.equal(page.feed.scrollTop, 70);
+  assert.deepEqual(page.scrolls, []);
+  assert.equal(page.serialized.options.expandedArea, page.feed);
+
+  const node = (id, y, height, childNodes = []) => ({
+    id, rect: { y, height, cssHeight: height }, styles: {}, childNodes,
+  });
+  const header = node("header", 0, 100);
+  const sidebar = node("sidebar", 100, 700);
+  const feed = node("feed", 100, 604);
+  const body = node("body", 0, 800, [header, sidebar, feed]);
+  const result = {
+    root: node("html", 0, 800, [body]),
+    documentRect: { height: 800 },
+    viewportRect: { height: 800 },
+  };
+  page.serialized.options.transform(result, "feed");
+  assert.equal(feed.rect.height, 2204);
+  assert.equal(result.viewportRect.height, 2304);
+  assert.equal(body.rect.height, 2304);
+  assert.equal(header.rect.height, 100);
+  assert.equal(sidebar.rect.height, 700);
+});

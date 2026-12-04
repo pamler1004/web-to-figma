@@ -12,7 +12,7 @@ A Chrome extension that captures the current web page or a selected element and 
 
 1. Click the extension icon on the page you want to capture.
 2. Choose **当前屏** (Current screen), **选取元素** (Select element), or **滚动采集** (Scroll capture). Press Escape to exit element selection.
-3. Scroll capture highlights its suggested area. Choose **更换滚动区** to pick a different area, then **开始滚动** to begin. Pause, resume, stop and keep the reached range, or cancel to restore the original position without exporting. Automatic scrolling takes up to 24 steps. If the feed keeps growing, capture ends at the furthest point reached.
+3. Scroll capture highlights its suggested area. Choose **更换滚动区** to pick a different area, then **开始滚动** to begin. If you select the whole page on a fixed layout, the extension scrolls the main content area and includes the surrounding page in the capture. Pause, resume, stop and keep the reached range, or cancel to restore the original position without exporting. Automatic scrolling takes up to 24 steps. If the feed keeps growing, capture ends at the furthest point reached.
 4. When the panel confirms the copy, switch to Figma Design and paste. Review the exported dimensions, visible-area preview and missing assets in the results. The tray keeps up to six recent captures for this page, subject to a memory limit. Select one and click **重新复制** to copy it again without recapturing. Choose **清空采集** to clear the tray and reset the panel. Your last copy stays on the system clipboard.
 
 Enable the optional image proxy if cross-origin images are missing. Only content currently present in the page can be captured. Sites that replace offscreen rows as you scroll may require several separate element captures.

@@ -232,15 +232,44 @@
     }
   }
 
+  function expandScrollNode(node, area, contentHeight) {
+    const height = node.rect.height + Math.max(0, contentHeight - area.clientHeight);
+    resizeNodeHeight(node, height, false);
+    delete node.styles.maxHeight;
+    node.styles.overflowY = contentHeight < area.scrollHeight ? "hidden" : "visible";
+  }
+
   function sizeScrollArea(result, area, limitHeight) {
     const { root, documentRect, viewportRect } = result;
     const contentHeight = Math.min(documentRect.height, limitHeight ?? documentRect.height);
-    const height = viewportRect.height + Math.max(0, contentHeight - area.clientHeight);
+    expandScrollNode(root, area, contentHeight);
     documentRect.width = viewportRect.width;
-    documentRect.height = viewportRect.height = height;
-    resizeNodeHeight(root, height, false);
-    delete root.styles.maxHeight;
-    root.styles.overflowY = contentHeight < area.scrollHeight ? "hidden" : "visible";
+    documentRect.height = viewportRect.height = root.rect.height;
+  }
+
+  function expandPageScrollArea(node, area, areaId, contentHeight) {
+    if (node.id === areaId) {
+      expandScrollNode(node, area, contentHeight);
+      return node.rect.y + node.rect.height;
+    }
+    for (const child of node.childNodes ?? []) {
+      const bottom = expandPageScrollArea(child, area, areaId, contentHeight);
+      if (bottom === undefined) continue;
+      if (bottom > node.rect.y + node.rect.height) {
+        resizeNodeHeight(node, bottom - node.rect.y, false);
+        delete node.styles.maxHeight;
+      }
+      return bottom;
+    }
+  }
+
+  function sizePageWithScrollArea(result, area, areaId, limitHeight) {
+    const contentHeight = Math.min(area.scrollHeight, limitHeight ?? area.scrollHeight);
+    const bottom = areaId && expandPageScrollArea(result.root, area, areaId, contentHeight);
+    if (!Number.isFinite(bottom)) throw new Error("主滚动区已变化，请重新选择后再采集。");
+    const height = Math.ceil(Math.max(result.viewportRect.height, result.documentRect.height, bottom));
+    resizeNodeHeight(result.root, Math.max(0, height - result.root.rect.y), true);
+    result.viewportRect.height = result.documentRect.height = height;
   }
 
   function viewportBounds() {
@@ -285,28 +314,41 @@
   async function capturePage(control, onSerialize = () => {}, {
     area = findScrollArea(), onProgress, onPreview,
   } = {}) {
-    if (area?.isConnected === false) throw new Error("滚动区已从网页移除，请重新选择。");
-    const scroller = createScroller(area);
+    const scrollArea = area ?? findScrollArea();
+    const expandedArea = area === null ? scrollArea : null;
+    if (scrollArea?.isConnected === false) throw new Error("滚动区已从网页移除，请重新选择。");
+    const scroller = createScroller(scrollArea);
     const { top, left } = scroller;
+    const pageScroller = expandedArea ? createScroller(null) : null;
+    const pageTop = pageScroller?.top;
+    const pageLeft = pageScroller?.left;
     try {
+      if (pageScroller && (pageTop || pageLeft)) pageScroller.move(0);
+      const canScroll = scroller.height > scroller.viewportHeight;
       const limitHeight = await preparePage(control, scroller, onProgress);
-      if (area?.isConnected === false) throw new Error("滚动区已从网页移除，请重新选择。");
-      onSerialize(limitHeight);
+      if (scrollArea?.isConnected === false) throw new Error("滚动区已从网页移除，请重新选择。");
+      onSerialize(limitHeight, canScroll);
       if (scroller.top || scroller.left) scroller.move(0);
-      const clipBottom = area && limitHeight !== undefined
-        ? area.getBoundingClientRect().top + area.clientTop + limitHeight
+      let clipBottom = scrollArea && limitHeight !== undefined
+        ? scrollArea.getBoundingClientRect().top + scrollArea.clientTop + limitHeight
         : limitHeight;
+      if (expandedArea && clipBottom !== undefined) clipBottom = Math.max(window.innerHeight, clipBottom);
       if (onPreview) await onPreview(visibleBounds(area));
       return await window.webToFigmaEngine.serialize(area || document, {
         limitHeight: clipBottom,
+        expandedArea,
         waitForAssetsReady,
-        transform(result) {
+        transform(result, areaId) {
           if (area) sizeScrollArea(result, area, limitHeight);
+          else if (expandedArea) sizePageWithScrollArea(result, expandedArea, areaId, limitHeight);
           else sizeCapture(result, true, limitHeight);
         },
       });
     } finally {
       if (scroller.top !== top || scroller.left !== left) scroller.move(top, left);
+      if (pageScroller && (pageScroller.top !== pageTop || pageScroller.left !== pageLeft)) {
+        pageScroller.move(pageTop, pageLeft);
+      }
     }
   }
 
