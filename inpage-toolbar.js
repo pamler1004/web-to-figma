@@ -213,7 +213,9 @@
       createElement("div", { class: "tray", role: "group", "aria-label": "本页采集记录" }),
       createElement("div", { class: "preview" }),
       createElement("p", { class: "hint", id: "figmaResultDetails" }),
-      createButton("figmaRetryCopyBtn", "重新复制"));
+      createElement("div", { class: "actions" },
+        createButton("figmaRetryCopyBtn", "重新复制"),
+        createButton("figmaClearHistory", "清空采集", "secondary")));
     const hint = createElement("p", { class: "hint" }, "跨域图片加载失败时可开启代理。");
     const body = createElement("div", { class: "body" }, actions, scope, scrollActions, status, result,
       createElement("details", {},
@@ -244,6 +246,7 @@
   const stop = root.querySelector("#figmaStopBtn");
   const cancel = root.querySelector("#figmaCancelScroll");
   const copyButton = root.querySelector("#figmaRetryCopyBtn");
+  const clearButton = root.querySelector("#figmaClearHistory");
   const result = root.querySelector(".result");
   const tray = root.querySelector(".tray");
   const preview = root.querySelector(".preview");
@@ -271,7 +274,7 @@
     scope.classList.toggle("hidden", busy || !choosingScope);
     result.classList.toggle("hidden", busy || !history.selected);
     actions.inert = scope.inert = tray.inert = copying;
-    copyButton.disabled = copying;
+    copyButton.disabled = clearButton.disabled = copying;
   }
 
   function showScopeOutline() {
@@ -303,7 +306,10 @@
     tray.replaceChildren();
     preview.replaceChildren();
     const { entries, selected } = history;
-    if (!selected) return;
+    if (!selected) {
+      details.textContent = "";
+      return;
+    }
     for (const entry of entries) {
       const button = createElement("button", {
         type: "button",
@@ -541,6 +547,17 @@
     control.cancel();
   });
   copyButton.addEventListener("click", copyCapture);
+  clearButton.addEventListener("click", () => {
+    history.entries.length = 0;
+    history.selected = null;
+    history.sequence = 0;
+    area = undefined;
+    choosingScope = false;
+    showStatus("");
+    renderHistory();
+    updateScope();
+    root.querySelector("#figmaScreenBtn").focus();
+  });
   renderHistory();
   updateControls();
 
