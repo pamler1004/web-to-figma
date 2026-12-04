@@ -1,0 +1,188 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const source = fs.readFileSync(require.resolve("../runner.js"), "utf8");
+
+function makePage({ height = 3600, grows = false, scrollY = 0, inner = false } = {}) {
+  const scrollingElement = { scrollHeight: height };
+  const scrolls = [];
+  const window = {
+    innerHeight: 800,
+    scrollY,
+    scrollX: 0,
+    scrollTo({ top, left }) {
+      this.scrollY = Math.max(0, Math.min(top, scrollingElement.scrollHeight - this.innerHeight));
+      this.scrollX = left;
+      scrolls.push(this.scrollY);
+      if (grows && this.scrollY > 0) scrollingElement.scrollHeight += 800;
+    },
+  };
+  const innerScrolls = [];
+  const sidebar = { clientHeight: 800, clientWidth: 220, scrollHeight: 10000, overflowY: "auto" };
+  const feed = {
+    clientHeight: 600,
+    clientWidth: 620,
+    clientTop: 2,
+    scrollHeight: 2200,
+    scrollTop: 70,
+    scrollLeft: 0,
+    overflowY: "auto",
+    getBoundingClientRect: () => ({ top: 100 }),
+    scrollTo({ top, left }) {
+      this.scrollTop = top;
+      this.scrollLeft = left;
+      innerScrolls.push(top);
+      if (grows && top > 0) this.scrollHeight += 500;
+    },
+  };
+  const document = {
+    scrollingElement,
+    ...(inner && {
+      elementFromPoint: (x, y) => x < 250 ? sidebar : y < 100 || y > 700 ? null : feed,
+    }),
+  };
+  window.innerWidth = 1000;
+  window.getComputedStyle = (element) => ({ overflowY: element.overflowY || "visible" });
+  let serialized;
+  const context = vm.createContext({ window, document, setTimeout, clearTimeout });
+  context.window.webToFigmaEngine = {
+    async serialize(target, options) {
+      serialized = { target, options, scrollY: window.scrollY, innerScrollTop: feed.scrollTop };
+      return "capture";
+    },
+  };
+  vm.runInContext(source, context);
+  return {
+    runner: window.webToFigmaRunner,
+    window,
+    scrolls,
+    feed,
+    innerScrolls,
+    get serialized() { return serialized; },
+  };
+}
+
+test("pause holds the scroll position, then stop captures the portion reached", async () => {
+  const page = makePage({ grows: true, scrollY: 100 });
+  const control = page.runner.createScrollControl();
+  const job = page.runner.capturePage(control);
+  control.pause();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.deepEqual(page.scrolls, [0, 640]);
+
+  control.stop();
+  assert.equal(await job, "capture");
+  assert.equal(page.serialized.options.limitHeight, 1440);
+  assert.equal(page.serialized.scrollY, 0);
+  assert.equal(page.window.scrollY, 100);
+});
+
+test("short pages skip scroll delays and preserve the full capture", async () => {
+  const page = makePage({ height: 800 });
+  const control = page.runner.createScrollControl();
+  await page.runner.capturePage(control);
+  assert.equal(page.serialized.options.limitHeight, undefined);
+  assert.deepEqual(page.scrolls, []);
+});
+
+test("full-page dimensions use document height instead of viewport height", () => {
+  const { runner } = makePage();
+  const root = { rect: { y: 0, height: 3600, cssHeight: 3600 }, styles: {} };
+  const result = { root, documentRect: { height: 3600 }, viewportRect: { height: 800 } };
+  runner.sizeCapture(result, true);
+  assert.equal(result.viewportRect.height, 3600);
+  assert.equal(result.root.rect.height, 3600);
+});
+
+test("a stopped page uses the reached height for the frame and document wrappers", () => {
+  const { runner } = makePage();
+  const body = { tag: "BODY", rect: { y: 8, height: 3584, cssHeight: 3584 }, styles: {}, childNodes: [] };
+  const root = { rect: { y: 0, height: 3600, cssHeight: 3600 }, styles: {}, childNodes: [body] };
+  const result = { root, documentRect: { height: 3600 }, viewportRect: { height: 800 } };
+  runner.sizeCapture(result, true, 1440);
+  assert.equal(result.viewportRect.height, 1440);
+  assert.equal(result.documentRect.height, 1440);
+  assert.equal(root.rect.height, 1440);
+  assert.equal(body.rect.height, 1432);
+});
+
+test("an element uses its own bounds even when its internal content scrolls", () => {
+  const { runner } = makePage();
+  const result = {
+    root: { rect: { height: 250 }, styles: {}, childNodes: [] },
+    documentRect: { height: 1000 },
+    viewportRect: { height: 250 },
+  };
+  runner.sizeCapture(result, false);
+  assert.equal(result.documentRect.height, 250);
+  assert.equal(result.viewportRect.height, 250);
+});
+
+test("an endlessly growing feed stops automatically at the scroll budget", async () => {
+  const page = makePage({ grows: true });
+  await page.runner.capturePage({ mode: "running", wait: async () => {} });
+  assert.equal(page.serialized.options.limitHeight, 24 * 640 + 800);
+  assert.equal(page.scrolls.length, 26);
+});
+
+test("a very tall finite page does not silently lose content past the scroll budget", async () => {
+  const page = makePage({ height: 30000 });
+  await page.runner.capturePage({ mode: "running", wait: async () => {} });
+  assert.equal(page.serialized.options.limitHeight, undefined);
+  assert.equal(page.scrolls.length, 26);
+});
+
+test("a short document fits rendered content and clips descendants of a scrollable element", () => {
+  const { runner } = makePage();
+  const root = {
+    rect: { y: 0, height: 300, cssHeight: 300 },
+    styles: {},
+    childNodes: [{
+      rect: { y: 0, height: 300 },
+      styles: { overflowY: "auto" },
+      childNodes: [{ rect: { y: 0, height: 600 } }],
+    }, { rect: { y: 375, height: 25 } }],
+  };
+  const result = { root, documentRect: { height: 800 }, viewportRect: { height: 800 } };
+  runner.sizeCapture(result, true);
+  assert.equal(result.documentRect.height, 400);
+  assert.equal(result.viewportRect.height, 400);
+  assert.equal(root.rect.height, 400);
+});
+
+test("a fixed-height page scrolls its main feed, stops there, and restores that feed", async () => {
+  const page = makePage({ height: 800, inner: true, grows: true });
+  const control = page.runner.createScrollControl();
+  const job = page.runner.capturePage(control);
+  control.pause();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(page.innerScrolls, [0, 480]);
+
+  control.stop();
+  assert.equal(await job, "capture");
+  assert.equal(page.serialized.target, page.feed);
+  assert.equal(page.serialized.innerScrollTop, 0);
+  assert.equal(page.serialized.options.limitHeight, 1182);
+  assert.equal(page.feed.scrollTop, 70);
+  assert.deepEqual(page.scrolls, []);
+
+  const result = {
+    root: { rect: { y: 100, height: 604, cssHeight: 604 }, styles: { overflowY: "auto", height: "604px" } },
+    viewportRect: { height: 604, width: 620 },
+    documentRect: { height: 2700, width: 620 },
+  };
+  page.serialized.options.transform(result);
+  assert.equal(result.viewportRect.height, 1084);
+  assert.equal(result.documentRect.height, 1084);
+  assert.equal(result.root.rect.height, 1084);
+});
+
+test("small document overflow does not take priority over the main scroll area", async () => {
+  const page = makePage({ height: 820, inner: true });
+  await page.runner.capturePage({ mode: "running", wait: async () => {} });
+  assert.equal(page.serialized.target, page.feed);
+  assert.equal(Math.max(...page.innerScrolls), 1600);
+  assert.deepEqual(page.scrolls, []);
+});

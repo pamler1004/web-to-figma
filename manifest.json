@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Web to Figma",
-  "version": "1.0.0",
-  "description": "Web to Figma 一键抓取网页并转换为可编辑设计稿，By 派大鑫（小红书：https://www.xiaohongshu.com/user/profile/5a2e96aab1da1465364b727b）。",
+  "version": "1.0.1",
+  "description": "采集网页或选定元素，复制为可粘贴到 Figma 的可编辑图层。",
   "permissions": [
     "activeTab",
     "scripting",
-    "downloads",
-    "storage"
+    "storage",
+    "clipboardWrite"
   ],
   "background": {
     "service_worker": "background.js",
@@ -29,8 +29,6 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "capture.js",
-        "runner.js",
         "logo/icon16.png"
       ],
       "matches": [

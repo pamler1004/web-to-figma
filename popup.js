@@ -1,7 +1,7 @@
 const STORAGE_KEY = "enableAssetProxyFetch";
 const CONCURRENCY_KEY = "proxyFetchConcurrency";
 const DEFAULT_CONCURRENCY = "8";
-const ALLOWED_CONCURRENCY = new Set(["4", "6", "8", "10", "12", "16", "20", "infinite"]);
+const ALLOWED_CONCURRENCY = new Set(["4", "6", "8", "10", "12", "16", "20"]);
 
 const toggle = document.getElementById("assetProxyToggle");
 const concurrency = document.getElementById("proxyConcurrency");
@@ -14,11 +14,12 @@ function setStatus(text) {
 
 function setBusy(busy) {
   captureBtn.disabled = busy;
-  captureBtn.textContent = busy ? "采集中..." : "开始采集";
+  captureBtn.textContent = busy ? "正在打开…" : "打开采集面板";
 }
 
 function normalizeConcurrency(value) {
   const str = String(value ?? "");
+  if (str === "infinite" || str === "∞") return "20";
   return ALLOWED_CONCURRENCY.has(str) ? str : DEFAULT_CONCURRENCY;
 }
 
@@ -40,7 +41,7 @@ concurrency.addEventListener("change", () => {
   const value = normalizeConcurrency(concurrency.value);
   concurrency.value = value;
   chrome.storage.local.set({ [CONCURRENCY_KEY]: value }, () => {
-    setStatus(`图片采集并发已设为：${value === "infinite" ? "无限" : value}`);
+    setStatus(`图片采集并发已设为：${value}`);
   });
 });
 
@@ -58,7 +59,7 @@ captureBtn.addEventListener("click", () => {
       setStatus(`采集失败：${(res && res.error) || "未知错误"}`);
       return;
     }
-    setStatus("已触发采集，请查看下载文件。");
+    setStatus("已打开网页采集面板。");
     setTimeout(() => window.close(), 600);
   });
 });

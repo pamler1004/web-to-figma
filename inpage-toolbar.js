@@ -1,32 +1,36 @@
 (() => {
   const ROOT_ID = "__figma_capture_toolbar__";
-  const STYLE_ID = "__figma_capture_toolbar_style__";
+  const HOST_ID = "__web_to_figma_panel__";
   const STORAGE_PROXY_KEY = "enableAssetProxyFetch";
   const STORAGE_CONCURRENCY_KEY = "proxyFetchConcurrency";
   const DEFAULT_CONCURRENCY = "8";
-  const ALLOWED = new Set(["4", "6", "8", "10", "12", "16", "20", "infinite"]);
+  const ALLOWED = new Set(["4", "6", "8", "10", "12", "16", "20"]);
 
   function normalize(value) {
     const str = String(value ?? "");
+    if (str === "infinite" || str === "∞") return "20";
     return ALLOWED.has(str) ? str : DEFAULT_CONCURRENCY;
   }
 
-  function removeExisting() {
-    const oldRoot = document.getElementById(ROOT_ID);
-    if (oldRoot) oldRoot.remove();
-    const oldStyle = document.getElementById(STYLE_ID);
-    if (oldStyle) oldStyle.remove();
+  const existing = document.getElementById(HOST_ID);
+  if (existing && existing === window.webToFigmaPanel) return;
+  existing?.remove();
+  const legacyPanel = document.getElementById(ROOT_ID);
+  if (legacyPanel?.hasAttribute("data-figma-capture-ignore")) {
+    legacyPanel.remove();
+    document.getElementById("__figma_capture_toolbar_style__")?.remove();
   }
 
   function createStyle() {
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = `
+    const style = new CSSStyleSheet();
+    style.replaceSync(`
       #${ROOT_ID} {
         position: fixed;
         top: 16px;
         right: 16px;
-        width: 320px;
+        width: min(320px, calc(100vw - 32px));
+        text-align: left;
+        color-scheme: light;
         z-index: 2147483647;
         border-radius: 14px;
         border: 1px solid #d9dee5;
@@ -136,164 +140,220 @@
       #${ROOT_ID} .capture:hover { background: #1f2937; box-shadow: 0 6px 16px rgba(17, 24, 39, 0.2); }
       #${ROOT_ID} .capture:active { transform: translateY(1px); }
       #${ROOT_ID} .capture:disabled { opacity: 0.65; cursor: default; }
-      #${ROOT_ID} .footer {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 9px 12px;
-        border-top: 1px solid #e5e7eb;
-        background: #f9fafb;
-      }
-      #${ROOT_ID} .credit {
-        font-size: 12px;
-        color: #6b7280;
-        white-space: nowrap;
-      }
-      #${ROOT_ID} .socials {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-      }
-      #${ROOT_ID} .social-link {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        text-decoration: none;
+      #${ROOT_ID} .secondary {
+        background: #f3f4f6;
         color: #111827;
-        transition: transform 0.08s ease, opacity 0.15s ease;
       }
-      #${ROOT_ID} .social-link:hover { opacity: 0.75; }
-      #${ROOT_ID} .social-link:active { transform: translateY(1px); }
-      #${ROOT_ID} .social-link svg {
-        width: 18px;
-        height: 18px;
-        display: block;
-      }
+      #${ROOT_ID} .secondary:hover { background: #e5e7eb; }
+      #${ROOT_ID} .actions:not(.hidden) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #${ROOT_ID} .status { overflow-wrap: anywhere; line-height: 1.4; }
       #${ROOT_ID} .hidden { display: none !important; }
-    `;
+    `);
     return style;
   }
 
+  function createElement(tag, attributes, ...children) {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    element.append(...children);
+    return element;
+  }
+
+  function createButton(id, label, extraClass = "") {
+    return createElement("button", { id, type: "button", class: `capture ${extraClass}` }, label);
+  }
+
   function createToolbar() {
-    const logoUrl =
-      typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL
-        ? chrome.runtime.getURL("logo/icon16.png")
-        : "";
+    const icon = createElement("img", {
+      class: "title-logo", src: chrome.runtime.getURL("logo/icon16.png"), alt: "",
+    });
+    const title = createElement("div", { class: "title" }, icon, "Web to Figma");
+    const closeButton = createElement("button", {
+      class: "close", type: "button", title: "关闭", "aria-label": "关闭",
+    }, "×");
+    const header = createElement("div", { class: "bar" }, title, closeButton);
 
-    const root = document.createElement("section");
-    root.id = ROOT_ID;
-    root.setAttribute("data-figma-capture-ignore", "1");
-    root.innerHTML = `
-      <div class="bar" data-figma-capture-ignore="1">
-        <div class="title" data-figma-capture-ignore="1">
-          <img class="title-logo" src="${logoUrl}" alt="" data-figma-capture-ignore="1" />
-          <span data-figma-capture-ignore="1">Web to Figma</span>
-        </div>
-        <button class="close" type="button" title="关闭" data-figma-capture-ignore="1">×</button>
-      </div>
-      <div class="body" data-figma-capture-ignore="1">
-        <label class="row" data-figma-capture-ignore="1">
-          <span data-figma-capture-ignore="1">跨域图片代理模式</span>
-          <span class="switch" data-figma-capture-ignore="1">
-            <input id="figmaProxyToggle" type="checkbox" data-figma-capture-ignore="1" />
-            <span class="switch-slider" data-figma-capture-ignore="1"></span>
-          </span>
-        </label>
-        <label class="row" id="figmaConcurrencyRow" data-figma-capture-ignore="1">
-          <span data-figma-capture-ignore="1">图片采集并发</span>
-          <select id="figmaProxyConcurrency" data-figma-capture-ignore="1">
-            <option value="4">4</option>
-            <option value="6">6</option>
-            <option value="8">8</option>
-            <option value="10">10</option>
-            <option value="12">12</option>
-            <option value="16">16</option>
-            <option value="20">20</option>
-            <option value="infinite">无限</option>
-          </select>
-        </label>
-        <p class="hint" data-figma-capture-ignore="1">开启后由插件拉取图片，可减少丢图，但采集会变慢。</p>
-        <div class="actions" data-figma-capture-ignore="1">
-          <button class="capture" id="figmaCaptureBtn" type="button" data-figma-capture-ignore="1">开始采集</button>
-        </div>
-      </div>
-      <div class="footer" data-figma-capture-ignore="1">
-        <span class="credit" data-figma-capture-ignore="1">by 派大鑫</span>
-        <div class="socials" data-figma-capture-ignore="1">
-          <a class="social-link" href="https://www.xiaohongshu.com/user/profile/5a2e96aab1da1465364b727b" target="_blank" rel="noopener noreferrer" aria-label="小红书" title="小红书" data-figma-capture-ignore="1">
-            <svg viewBox="0 0 1024 1024" aria-hidden="true" data-figma-capture-ignore="1">
-              <path d="M512 512m-512 0a512 512 0 1 0 1024 0 512 512 0 1 0-1024 0Z" fill="#FD2442"></path>
-              <path d="M428.8 767.6928c4.4032-9.2672 8.0896-17.2544 12.032-25.1392a505.0368 505.0368 0 0 0 24.4224-49.8688 30.72 30.72 0 0 1 36.608-22.016c23.0912 1.5872 46.336 0.3584 70.4 0.3584v-289.9456c-16.2304 0-32.2048-0.5632-48.128 0-11.0592 0.5632-14.9504-2.9184-14.6432-14.3872 0.768-27.4432 0-54.9888 0-83.712h225.28v66.56c0 31.3344 0 31.3344-31.488 31.3344h-31.6416v289.9456h68.352c27.5456 0 27.5456 0 27.5456 27.904v58.4704c0 8.0896-2.0992 12.1856-11.1616 12.1856q-160.4096-0.3072-320.8192-0.256a51.2 51.2 0 0 1-6.7584-1.4336z" fill="#FFFFFF"></path>
-              <path d="M471.4496 557.6704c-14.08 28.0064-26.4704 52.992-39.424 77.6192a12.3904 12.3904 0 0 1-9.472 4.5568c-31.3344 0-62.8224 1.1776-94.0544-1.0752s-43.776-21.6064-31.3344-51.2c14.2336-34.1504 31.2832-67.1232 47.0528-100.608 0.9728-2.0992 1.7408-4.2496 3.6352-8.96-12.6464 0-23.7568 0.3072-34.816 0a133.888 133.888 0 0 1-26.88-2.3552 30.72 30.72 0 0 1-24.0128-44.2368c18.9952-43.9808 40.2432-87.04 60.7744-130.304 6.7072-14.1824 13.6704-28.2112 21.1968-41.984 1.9456-3.584 6.4-8.1408 9.8304-8.2432 29.3376-0.6656 58.6752-0.3584 90.6752-0.3584-2.7648 6.8608-4.352 11.5712-6.5024 15.9744q-26.9312 54.272-54.016 108.4416c-3.6352 7.3216-8.0384 14.9504 5.5808 20.48 3.6352-18.7904 18.2784-15.36 31.1296-15.36h74.0352c-3.1232 7.1168-5.12 12.0832-7.424 16.8448-22.8352 46.08-46.08 91.8016-68.608 137.7792-9.2672 18.7392-6.144 23.296 15.36 23.5008 11.264-0.4096 22.4768-0.512 37.2736-0.512z" fill="#FFFFFF"></path>
-              <path d="M431.1552 671.0784c-17.3568 33.5872-32.8704 63.7952-48.7424 93.7984a10.5984 10.5984 0 0 1-8.0384 4.352q-63.8976-0.768-128-2.304a87.7568 87.7568 0 0 1-17.1008-4.352l23.8592-46.4896c7.7824-15.36 15.36-30.72 23.7056-45.312a14.2336 14.2336 0 0 1 10.24-6.5024c39.1168 1.8944 78.2336 4.5056 117.3504 6.8096 7.8848 0.3584 15.3088 0 26.7264 0z" fill="#FFFFFF"></path>
-            </svg>
-          </a>
-          <a class="social-link" href="https://x.com/xin_pai88825" target="_blank" rel="noopener noreferrer" aria-label="推特" title="推特" data-figma-capture-ignore="1">
-            <svg viewBox="0 0 1024 1024" aria-hidden="true" data-figma-capture-ignore="1">
-              <path d="M778.41 96h141.142L611.2 448.427 973.952 928H689.92L467.456 637.141 212.906 928H71.68l329.813-376.96L53.504 96h291.243l201.088 265.856z m-49.535 747.52h78.208L302.25 176.043h-83.926z" fill="#2c2c2c"></path>
-            </svg>
-          </a>
-        </div>
-      </div>
-    `;
-    return root;
+    const proxyInput = createElement("input", { id: "figmaProxyToggle", type: "checkbox" });
+    const proxySwitch = createElement("span", { class: "switch" },
+      proxyInput, createElement("span", { class: "switch-slider" }));
+    const proxy = createElement("label", { class: "row" }, "跨域图片代理模式", proxySwitch);
+
+    const concurrency = createElement("select", { id: "figmaProxyConcurrency" });
+    for (const value of ALLOWED) concurrency.append(createElement("option", { value }, value));
+    const concurrencyRow = createElement("label", {
+      class: "row hidden", id: "figmaConcurrencyRow",
+    }, "图片采集并发", concurrency);
+
+    const actions = createElement("div", { class: "actions", id: "figmaCaptureActions" },
+      createButton("figmaCaptureBtn", "采集整页"), createButton("figmaSelectBtn", "选取元素", "secondary"));
+    const scrollActions = createElement("div", { class: "actions hidden", id: "figmaScrollActions" },
+      createButton("figmaPauseBtn", "暂停滚动", "secondary"), createButton("figmaStopBtn", "停止并采集"));
+    const status = createElement("p", { class: "hint status hidden", role: "status", "aria-live": "polite" });
+    const hint = createElement("p", { class: "hint" }, "开启后由插件拉取图片，可减少丢图，但采集会变慢。");
+    const body = createElement("div", { class: "body" }, proxy, concurrencyRow, hint, actions,
+      scrollActions, createButton("figmaRetryCopyBtn", "重新复制", "hidden"), status);
+    return createElement("section", { id: ROOT_ID }, header, body);
   }
 
-  function syncProxyDependentUI(toggleNode, concurrencyRow) {
-    concurrencyRow.classList.toggle("hidden", !toggleNode.checked);
-  }
-
-  removeExisting();
-  document.documentElement.appendChild(createStyle());
+  const host = document.createElement("div");
+  host.id = HOST_ID;
+  host.setAttribute("data-h2d-ignore", "true");
+  const shadow = host.attachShadow({ mode: "open" });
   const root = createToolbar();
-  document.documentElement.appendChild(root);
+  shadow.adoptedStyleSheets = [createStyle()];
+  shadow.append(root);
+  document.documentElement.appendChild(host);
+  window.webToFigmaPanel = host;
 
-  const closeBtn = root.querySelector(".close");
+  const close = root.querySelector(".close");
   const toggle = root.querySelector("#figmaProxyToggle");
   const concurrency = root.querySelector("#figmaProxyConcurrency");
   const concurrencyRow = root.querySelector("#figmaConcurrencyRow");
-  const captureBtn = root.querySelector("#figmaCaptureBtn");
+  const actions = root.querySelector("#figmaCaptureActions");
+  const scrollActions = root.querySelector("#figmaScrollActions");
+  const pause = root.querySelector("#figmaPauseBtn");
+  const stop = root.querySelector("#figmaStopBtn");
+  const retryCopy = root.querySelector("#figmaRetryCopyBtn");
+  const status = root.querySelector(".status");
+  const runner = window.webToFigmaRunner;
+  let control;
+  let clipboardHtml;
+  let partialCapture = false;
+  let missingAssets = 0;
+  let settingsWrite = Promise.resolve();
 
-  closeBtn.addEventListener("click", () => {
-    removeExisting();
-  });
+  function showStatus(message) {
+    status.textContent = message;
+    status.classList.toggle("hidden", !message);
+  }
 
-  chrome.storage.local.get(
-    {
-      [STORAGE_PROXY_KEY]: false,
-      [STORAGE_CONCURRENCY_KEY]: DEFAULT_CONCURRENCY,
-    },
-    (res) => {
-      toggle.checked = Boolean(res[STORAGE_PROXY_KEY]);
-      concurrency.value = normalize(res[STORAGE_CONCURRENCY_KEY]);
-      syncProxyDependentUI(toggle, concurrencyRow);
+  function setBusy(busy) {
+    close.disabled = toggle.disabled = concurrency.disabled = busy;
+    actions.classList.toggle("hidden", busy);
+    retryCopy.classList.toggle("hidden", busy || !clipboardHtml);
+  }
+
+  async function writeClipboard() {
+    if (!document.hasFocus()) throw new Error("请回到采集页面后重新复制。");
+    if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+      await navigator.clipboard.write([new ClipboardItem({ "text/html": clipboardHtml })]);
+      return;
     }
-  );
 
-  toggle.addEventListener("change", () => {
-    syncProxyDependentUI(toggle, concurrencyRow);
-    chrome.storage.local.set({ [STORAGE_PROXY_KEY]: toggle.checked });
+    const html = await clipboardHtml.text();
+    const onCopy = (event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      event.clipboardData.setData("text/html", html);
+    };
+    window.addEventListener("copy", onCopy, { capture: true, once: true });
+    try {
+      if (!document.execCommand("copy")) throw new Error("此页面无法写入剪贴板。");
+    } finally {
+      window.removeEventListener("copy", onCopy, true);
+    }
+  }
+
+  async function copyCapture() {
+    try {
+      await writeClipboard();
+      clipboardHtml = undefined;
+      const copied = partialCapture ? "已复制滚动到达的范围。" : "已复制。";
+      const missing = missingAssets ? ` 有 ${missingAssets} 项素材未能采集。` : "";
+      showStatus(`${copied}回到 Figma 粘贴。${missing}`);
+    } catch (error) {
+      showStatus(`复制失败 · ${error.message}`);
+    }
+  }
+
+  async function runCapture(selectElement) {
+    clipboardHtml = undefined;
+    partialCapture = false;
+    setBusy(true);
+    showStatus("");
+    try {
+      await settingsWrite;
+      if (selectElement) {
+        host.hidden = true;
+        const element = await window.webToFigmaEngine.pickElement();
+        host.hidden = false;
+        if (!element) return;
+        showStatus("正在采集选中的元素…");
+        ({ html: clipboardHtml, missingAssets } = await runner.captureElement(element));
+      } else {
+        control = runner.createScrollControl();
+        pause.textContent = "暂停滚动";
+        stop.disabled = false;
+        scrollActions.classList.remove("hidden");
+        showStatus("正在滚动加载页面…");
+        ({ html: clipboardHtml, missingAssets } = await runner.capturePage(control, (limitHeight) => {
+          partialCapture = limitHeight !== undefined;
+          scrollActions.classList.add("hidden");
+          showStatus("正在生成可粘贴的图层…");
+        }));
+      }
+      await copyCapture();
+    } catch (error) {
+      showStatus(`采集失败 · ${error.message}`);
+    } finally {
+      host.hidden = false;
+      control = undefined;
+      scrollActions.classList.add("hidden");
+      setBusy(false);
+    }
+  }
+
+  close.addEventListener("click", () => {
+    host.remove();
+    delete window.webToFigmaPanel;
+  });
+  root.querySelector("#figmaCaptureBtn").addEventListener("click", () => runCapture(false));
+  root.querySelector("#figmaSelectBtn").addEventListener("click", () => runCapture(true));
+  pause.addEventListener("click", () => {
+    if (control.mode === "paused") {
+      control.resume();
+      pause.textContent = "暂停滚动";
+      showStatus("正在滚动加载页面…");
+    } else {
+      control.pause();
+      pause.textContent = "继续滚动";
+      showStatus("已暂停。可以继续滚动，或采集目前的范围。");
+    }
+  });
+  stop.addEventListener("click", () => {
+    stop.disabled = true;
+    control.stop();
+  });
+  retryCopy.addEventListener("click", async () => {
+    setBusy(true);
+    await copyCapture();
+    setBusy(false);
   });
 
-  concurrency.addEventListener("change", () => {
-    const value = normalize(concurrency.value);
-    concurrency.value = value;
-    chrome.storage.local.set({ [STORAGE_CONCURRENCY_KEY]: value });
-  });
-
-  captureBtn.addEventListener("click", () => {
-    removeExisting();
-
-    chrome.runtime.sendMessage({ type: "FIGMA_CAPTURE_START" }, (res) => {
-      const err = chrome.runtime.lastError;
-      if (err) {
-        console.error("Capture failed:", err.message);
-        return;
-      }
-      if (!res || !res.ok) {
-        console.error("Capture failed:", (res && res.error) || "未知错误");
-      }
+  function saveSetting(values) {
+    settingsWrite = chrome.storage.local.set(values).catch((error) => {
+      showStatus(`保存设置失败 · ${error.message}`);
     });
+  }
+
+  toggle.disabled = concurrency.disabled = true;
+  settingsWrite = chrome.storage.local.get({
+    [STORAGE_PROXY_KEY]: false,
+    [STORAGE_CONCURRENCY_KEY]: DEFAULT_CONCURRENCY,
+  }).then((settings) => {
+    toggle.checked = Boolean(settings[STORAGE_PROXY_KEY]);
+    concurrency.value = normalize(settings[STORAGE_CONCURRENCY_KEY]);
+    concurrencyRow.classList.toggle("hidden", !toggle.checked);
+  }).catch((error) => {
+    showStatus(`读取设置失败 · ${error.message}`);
+  }).finally(() => {
+    if (!close.disabled) toggle.disabled = concurrency.disabled = false;
+  });
+  toggle.addEventListener("change", () => {
+    concurrencyRow.classList.toggle("hidden", !toggle.checked);
+    saveSetting({ [STORAGE_PROXY_KEY]: toggle.checked });
+  });
+  concurrency.addEventListener("change", () => {
+    saveSetting({ [STORAGE_CONCURRENCY_KEY]: normalize(concurrency.value) });
   });
 })();
