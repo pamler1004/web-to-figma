@@ -391,6 +391,7 @@
     if (selected.thumbnail) preview.append(selected.thumbnail);
     preview.append(createElement("span", { class: "hint" }, caption));
     const summary = [dimensions(selected), selected.image && "PNG 图片", selected.limitReason,
+      selected.missingFrames ? `${selected.missingFrames} 个内嵌页面未能采集` : "",
       selected.missingAssets ? `${selected.missingAssets} 项素材缺失` : ""].filter(Boolean);
     const fonts = selected.fonts.slice(0, 3).join("、");
     if (fonts) summary.push(`网页字体 ${fonts}${selected.fonts.length > 3 ? " 等" : ""}`);
@@ -511,7 +512,8 @@
       await writeClipboard(entry.image ?? entry.html);
       const copied = entry.image ? "已复制截图。" : entry.partial ? "已复制滚动到达的范围。" : "已复制。";
       const missing = entry.missingAssets ? ` 有 ${entry.missingAssets} 项素材未能采集。` : "";
-      showStatus(`${copied}回到 Figma 粘贴。${missing}`);
+      const missingFrames = entry.missingFrames ? ` 有 ${entry.missingFrames} 个内嵌页面未能采集。` : "";
+      showStatus(`${copied}回到 Figma 粘贴。${missing}${missingFrames}`);
     } catch (error) {
       showStatus(`复制失败 · ${error.message}`);
     } finally {
@@ -528,6 +530,15 @@
       elementFrames(child, frames);
     }
     return frames;
+  }
+
+  async function prepareCaptureFrames() {
+    let frames = elementFrames(document);
+    if (frames.some((frame) => !frame.webToFigmaRunner)) {
+      await chrome.runtime.sendMessage({ type: "FIGMA_PREPARE_ELEMENT_FRAMES" });
+      frames = elementFrames(document);
+    }
+    return frames.filter((frame) => frame.webToFigmaRunner);
   }
 
   async function runCapture(mode) {
@@ -551,13 +562,9 @@
         showStatus("正在截图…");
         capture = await captureScreenshot();
       } else if (mode === "element") {
-        let frames = elementFrames(document);
-        if (frames.some((frame) => !frame.webToFigmaRunner)) {
-          await chrome.runtime.sendMessage({ type: "FIGMA_PREPARE_ELEMENT_FRAMES" });
-          frames = elementFrames(document);
-        }
+        const frames = await prepareCaptureFrames();
         host.hidden = true;
-        const element = await engine.pickElement(undefined, frames.filter((frame) => frame.webToFigmaRunner));
+        const element = await engine.pickElement(undefined, frames);
         host.hidden = false;
         if (!element) return;
         label = "元素";
@@ -569,6 +576,7 @@
       } else if (mode === "screen") {
         label = "当前屏";
         showStatus("正在采集当前屏…");
+        await prepareCaptureFrames();
         thumbnail = await captureThumbnail(runner.visibleBounds());
         capture = await runner.captureScreen();
       } else {

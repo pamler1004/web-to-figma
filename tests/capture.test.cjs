@@ -227,6 +227,45 @@ test("capture screen uses viewport coordinates and preserves the current scroll"
   assert.deepEqual(page.scrolls, []);
 });
 
+test("current screen adds visible iframe layers at the frame's scaled position", async () => {
+  const page = makePage();
+  const layer = { id: "content", rect: { x: 5, y: 10, width: 30, height: 20 }, placeholderUrl: "rasterized:0" };
+  const child = {
+    root: layer,
+    assets: new Map([["rasterized:0", { blob: {}, url: "rasterized:0" }]]),
+    fonts: {},
+  };
+  const iframe = {
+    clientWidth: 100, clientHeight: 100, offsetWidth: 100, offsetHeight: 100,
+    clientLeft: 0, clientTop: 0,
+    getBoundingClientRect: () => ({ left: 930, top: 120, width: 200, height: 200 }),
+    contentDocument: { defaultView: { webToFigmaRunner: {
+      async collectScreen(bounds) {
+        assert.deepEqual({ ...bounds }, { left: 0, top: 0, right: 35, bottom: 100 });
+        return child;
+      },
+    } } },
+  };
+  const frameNode = { id: "embed", tag: "IFRAME", styles: {}, childNodes: [] };
+  const existingAsset = { blob: {}, url: "rasterized:0" };
+  const result = {
+    root: { id: "root", rect: {}, styles: {}, childNodes: [frameNode] },
+    viewportRect: {}, documentRect: {}, fonts: {},
+    assets: new Map([["rasterized:0", existingAsset]]),
+  };
+  page.document.querySelectorAll = () => [iframe];
+  page.window.getComputedStyle = () => ({ visibility: "visible" });
+  page.window.webToFigmaEngine.getCapturedNodeId = (element) => element === iframe && frameNode.id;
+  await page.runner.captureScreen();
+  page.serialized.options.transform(result);
+  assert.equal(frameNode.tag, "DIV");
+  assert.equal(frameNode.styles.overflowY, "hidden");
+  assert.deepEqual(frameNode.childNodes[0].rect, { x: 940, y: 140, width: 60, height: 40 });
+  assert.equal(result.assets.get("rasterized:0"), existingAsset);
+  assert.ok(result.assets.has(frameNode.childNodes[0].placeholderUrl));
+  assert.equal(result.assets.size, 2);
+});
+
 test("whole-page capture scrolls the inner feed and expands it inside the exported shell", async () => {
   const page = makePage({ height: 800, inner: true });
   await page.runner.capturePage({ mode: "running", wait: async () => {} }, undefined, { area: null });

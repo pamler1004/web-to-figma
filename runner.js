@@ -378,13 +378,106 @@
     }
   }
 
-  function captureScreen() {
-    const bounds = viewportBounds();
-    return window.webToFigmaEngine.serialize(document, {
+  function* captureNodes(node) {
+    yield node;
+    for (const child of node.childNodes ?? []) yield* captureNodes(child);
+  }
+
+  function frameGeometry(frame) {
+    const bounds = frame.getBoundingClientRect();
+    const scaleX = bounds.width / frame.offsetWidth;
+    const scaleY = bounds.height / frame.offsetHeight;
+    const left = bounds.left + frame.clientLeft * scaleX;
+    const top = bounds.top + frame.clientTop * scaleY;
+    return { left, top, right: left + frame.clientWidth * scaleX,
+      bottom: top + frame.clientHeight * scaleY, scaleX, scaleY };
+  }
+
+  async function collectVisibleFrames(bounds) {
+    const work = [];
+    for (const frame of document.querySelectorAll?.("iframe") ?? []) {
+      const childDocument = frame.contentDocument;
+      const childRunner = childDocument?.defaultView?.webToFigmaRunner;
+      if (!childDocument || !frame.clientWidth || !frame.clientHeight) continue;
+      const geometry = frameGeometry(frame);
+      const visible = intersect(bounds, geometry);
+      if (!visible || window.getComputedStyle(frame).visibility !== "visible") continue;
+      const { left, top, scaleX, scaleY } = geometry;
+      const childBounds = { left: (visible.left - left) / scaleX, top: (visible.top - top) / scaleY,
+        right: (visible.right - left) / scaleX, bottom: (visible.bottom - top) / scaleY };
+      const entry = { frame, childDocument, geometry };
+      if (!childRunner) {
+        work.push(entry);
+        continue;
+      }
+      work.push(childRunner.collectScreen(childBounds).then((capture) => ({ ...entry, capture }), () => entry));
+    }
+    return Promise.all(work);
+  }
+
+  function appendFrameCapture(result, node, entry, prefix) {
+    const { capture, geometry: { left, top, scaleX, scaleY } } = entry;
+    const assetKeys = new Map();
+    for (const [key, asset] of capture.assets) {
+      const name = key.replace(/^rasterized:/, `rasterized:${prefix}`);
+      assetKeys.set(key, name);
+      if (!result.assets.get(name)?.blob) result.assets.set(name, { ...asset, url: name });
+    }
+    for (const [family, font] of Object.entries(capture.fonts)) {
+      if (Object.hasOwn(result.fonts, family)) result.fonts[family].usages.push(...font.usages);
+    }
+    result.fonts = { ...capture.fonts, ...result.fonts };
+    for (const layer of captureNodes(capture.root)) {
+      layer.id = prefix + layer.id;
+      if (layer.placeholderUrl) layer.placeholderUrl = assetKeys.get(layer.placeholderUrl) ?? layer.placeholderUrl;
+      const rect = layer.rect;
+      rect.x = left + rect.x * scaleX;
+      rect.y = top + rect.y * scaleY;
+      rect.width *= scaleX;
+      rect.height *= scaleY;
+      if (rect.quad) {
+        for (const point of Object.values(rect.quad)) {
+          point.x = left + point.x * scaleX;
+          point.y = top + point.y * scaleY;
+        }
+      }
+    }
+    node.tag = "DIV";
+    node.styles.overflowX = node.styles.overflowY = "hidden";
+    node.childNodes = [capture.root];
+  }
+
+  async function screenOptions(bounds) {
+    const viewport = viewportBounds();
+    const frames = await collectVisibleFrames(bounds);
+    return {
       bounds,
       waitForAssetsReady,
-      transform: (result) => sizeViewportCapture(result, bounds),
-    });
+      transform(result) {
+        sizeViewportCapture(result, viewport);
+        if (!frames.length) return;
+        const nodes = new Map(Array.from(captureNodes(result.root), (node) => [node.id, node]));
+        for (const [index, entry] of frames.entries()) {
+          const { frame, childDocument, capture } = entry;
+          const node = nodes.get(window.webToFigmaEngine.getCapturedNodeId(frame));
+          if (!node) continue;
+          if (capture && frame.contentDocument === childDocument) {
+            appendFrameCapture(result, node, entry, `frame-${index + 1}-`);
+            result.missingFrames = (result.missingFrames ?? 0) + (capture.missingFrames ?? 0);
+          } else {
+            result.missingFrames = (result.missingFrames ?? 0) + 1;
+          }
+        }
+      },
+    };
+  }
+
+  async function collectScreen(bounds) {
+    return window.webToFigmaEngine.collect(document, await screenOptions(bounds));
+  }
+
+  async function captureScreen() {
+    return window.webToFigmaEngine.serialize(document, await screenOptions(viewportBounds()));
   }
 
   function captureElement(element) {
@@ -395,7 +488,7 @@
   }
 
   window.webToFigmaRunner = {
-    createScrollControl, capturePage, captureScreen, captureElement, sizeCapture,
+    createScrollControl, capturePage, captureScreen, collectScreen, captureElement, sizeCapture,
     findScrollArea, scrollAreaFor, visibleBounds,
   };
 })();
