@@ -159,7 +159,8 @@
       #${ROOT_ID} .tray button[aria-pressed="true"] { border-color: #2563eb; color: #1d4ed8; }
       #${ROOT_ID} .scope { display: grid; gap: 8px; }
       #${ROOT_ID} .status { overflow-wrap: anywhere; line-height: 1.4; }
-      .outline { position: fixed; z-index: 2147483646; pointer-events: none; border: 2px solid #2563eb; box-sizing: border-box; background: rgb(37 99 235 / 8%); }
+      .outline { position: fixed; z-index: 2147483646; pointer-events: none; border: 2px dashed #2563eb; box-sizing: border-box; background: rgb(37 99 235 / 8%); }
+      .outline.confirmed { border-style: solid; }
       .hidden { display: none !important; }
     `);
     return style;
@@ -201,9 +202,9 @@
       createButton("figmaScreenBtn", "当前屏"),
       createButton("figmaSelectBtn", "选取元素", "secondary"),
       createButton("figmaCaptureBtn", "滚动采集", "secondary"));
-    const scope = createElement("section", { class: "scope hidden", id: "figmaScope", "aria-label": "滚动范围" },
+    const scope = createElement("section", { class: "scope hidden", id: "figmaScope", "aria-label": "滚动范围", tabindex: "-1" },
       createElement("p", { class: "hint", id: "figmaScopeLabel" }),
-      createElement("p", { class: "hint" }, "悬停网页可切换范围。停在页眉等非滚动区可选整个网页。"),
+      createElement("p", { class: "hint", id: "figmaScopeHint" }),
       createElement("div", { class: "actions" },
         createButton("figmaCloseScope", "返回", "secondary"), createButton("figmaStartScroll", "开始滚动")));
     const scrollActions = createElement("div", { class: "actions hidden", id: "figmaScrollActions" },
@@ -242,6 +243,8 @@
   const actions = root.querySelector("#figmaCaptureActions");
   const scope = root.querySelector("#figmaScope");
   const scopeLabel = root.querySelector("#figmaScopeLabel");
+  const scopeHint = root.querySelector("#figmaScopeHint");
+  const startScroll = root.querySelector("#figmaStartScroll");
   const scrollActions = root.querySelector("#figmaScrollActions");
   const pause = root.querySelector("#figmaPauseBtn");
   const stop = root.querySelector("#figmaStopBtn");
@@ -260,6 +263,7 @@
   let control;
   let area;
   let choosingScope = false;
+  let scopeConfirmed = false;
   let hoveredArea;
   let scopeHoverTimer;
   let busy = false;
@@ -278,11 +282,13 @@
     result.classList.toggle("hidden", busy || !history.selected);
     actions.inert = scope.inert = tray.inert = copying;
     copyButton.disabled = clearButton.disabled = copying;
+    startScroll.disabled = !scopeConfirmed || busy || copying;
   }
 
   function showScopeOutline() {
     const bounds = choosingScope && !busy && runner.visibleBounds(area);
     outline.classList.toggle("hidden", !bounds);
+    outline.classList.toggle("confirmed", scopeConfirmed);
     if (bounds) {
       const inset = area ? 0 : 2;
       const { left, top, right, bottom } = bounds;
@@ -296,7 +302,11 @@
 
   function updateScope() {
     const name = area && (area.getAttribute("aria-label")?.trim() || (area.id && `#${area.id}`) || area.localName);
-    scopeLabel.textContent = name ? `滚动范围 · ${name.slice(0, 75)}` : "采集范围 · 整个网页";
+    const label = name ? name.slice(0, 75) : "整个网页";
+    scopeLabel.textContent = `${scopeConfirmed ? "已选定" : "预览范围"} · ${label}`;
+    scopeHint.textContent = scopeConfirmed
+      ? "按 Esc 可重选范围。"
+      : "悬停预览，点击网页或按 Enter 选定。";
     updateControls();
     showScopeOutline();
   }
@@ -308,7 +318,7 @@
   }
 
   function updateHoveredScope(event) {
-    if (!choosingScope || busy || copying || event.pointerType === "touch") return;
+    if (!choosingScope || scopeConfirmed || busy || copying || event.pointerType === "touch") return;
     const path = event.composedPath();
     if (path.includes(host)) {
       clearScopeHover();
@@ -333,9 +343,18 @@
     }, SCROLL_SCOPE_HOVER_MS);
   }
 
+  function confirmScope(nextArea) {
+    clearScopeHover();
+    area = nextArea;
+    scopeConfirmed = true;
+    updateScope();
+    startScroll.focus();
+  }
+
   function closeScope() {
     clearScopeHover();
     choosingScope = false;
+    scopeConfirmed = false;
     updateScope();
     root.querySelector("#figmaCaptureBtn").focus();
   }
@@ -478,6 +497,7 @@
     busy = true;
     clearScopeHover();
     choosingScope = false;
+    scopeConfirmed = false;
     updateControls();
     showScopeOutline();
     showStatus("");
@@ -546,11 +566,33 @@
   window.addEventListener("pointermove", updateHoveredScope, {
     capture: true, passive: true, signal: listeners.signal,
   });
-  window.addEventListener("keydown", (event) => {
-    if (!choosingScope || event.key !== "Escape") return;
+  window.addEventListener("click", (event) => {
+    if (!choosingScope || busy || copying) return;
+    const path = event.composedPath();
+    if (path.includes(host)) return;
+    const element = path.find((node) => node instanceof Element);
+    if (!element) return;
     event.preventDefault();
-    event.stopPropagation();
-    closeScope();
+    event.stopImmediatePropagation();
+    if (!scopeConfirmed) confirmScope(runner.scrollAreaFor(element));
+  }, { capture: true, signal: listeners.signal });
+  window.addEventListener("keydown", (event) => {
+    if (!choosingScope || busy || copying || event.repeat) return;
+    const path = event.composedPath();
+    const confirm = event.key === "Enter" && !scopeConfirmed
+      && (shadow.activeElement === scope || !path.includes(host));
+    if (!confirm && event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (confirm) {
+      confirmScope(hoveredArea === undefined ? area : hoveredArea);
+    } else if (scopeConfirmed) {
+      scopeConfirmed = false;
+      updateScope();
+      scope.focus();
+    } else {
+      closeScope();
+    }
   }, { capture: true, signal: listeners.signal });
   window.addEventListener("resize", showScopeOutline, { signal: listeners.signal });
   window.addEventListener("scroll", showScopeOutline, { capture: true, signal: listeners.signal });
@@ -564,11 +606,13 @@
       host.hidden = false;
     }
     choosingScope = true;
+    scopeConfirmed = false;
     showStatus("");
     updateScope();
+    scope.focus();
   });
   root.querySelector("#figmaCloseScope").addEventListener("click", closeScope);
-  root.querySelector("#figmaStartScroll").addEventListener("click", () => runCapture("scroll"));
+  startScroll.addEventListener("click", () => runCapture("scroll"));
   pause.addEventListener("click", () => {
     if (control.mode === "paused") {
       control.resume();
@@ -596,6 +640,7 @@
     history.sequence = 0;
     area = undefined;
     choosingScope = false;
+    scopeConfirmed = false;
     showStatus("");
     renderHistory();
     updateScope();
