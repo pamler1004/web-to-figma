@@ -150,7 +150,6 @@
       }
       #${ROOT_ID} .secondary:hover { background: #e5e7eb; }
       #${ROOT_ID} .actions:not(.hidden) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      #${ROOT_ID} .entry-actions { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
       #${ROOT_ID} .result { border-top: 1px solid #e5e7eb; display: grid; gap: 8px; padding-top: 10px; }
       #${ROOT_ID} .preview canvas { display: block; width: 100%; height: auto; max-height: 140px; object-fit: contain; background: #f3f4f6; border-radius: 8px; }
       #${ROOT_ID} .preview { display: grid; gap: 5px; }
@@ -198,8 +197,9 @@
       class: "row hidden", id: "figmaConcurrencyRow",
     }, "图片采集并发", concurrency);
 
-    const actions = createElement("div", { class: "actions entry-actions", id: "figmaCaptureActions" },
+    const actions = createElement("div", { class: "actions", id: "figmaCaptureActions" },
       createButton("figmaScreenBtn", "当前屏"),
+      createButton("figmaScreenshotBtn", "截图复制", "secondary"),
       createButton("figmaSelectBtn", "选取元素", "secondary"),
       createButton("figmaCaptureBtn", "滚动采集", "secondary"));
     const scope = createElement("section", { class: "scope hidden", id: "figmaScope", "aria-label": "滚动范围", tabindex: "-1" },
@@ -386,10 +386,11 @@
       tray.append(button);
     }
 
-    const caption = selected.thumbnail ? (selected.label === "当前屏" ? "采集预览" : "可见部分预览") : "预览暂不可用";
+    const fullPreview = selected.image || selected.label === "当前屏";
+    const caption = selected.thumbnail ? (fullPreview ? "采集预览" : "可见部分预览") : "预览暂不可用";
     if (selected.thumbnail) preview.append(selected.thumbnail);
     preview.append(createElement("span", { class: "hint" }, caption));
-    const summary = [dimensions(selected), selected.limitReason,
+    const summary = [dimensions(selected), selected.image && "PNG 图片", selected.limitReason,
       selected.missingAssets ? `${selected.missingAssets} 项素材缺失` : ""].filter(Boolean);
     const fonts = selected.fonts.slice(0, 3).join("、");
     if (fonts) summary.push(`网页字体 ${fonts}${selected.fonts.length > 3 ? " 等" : ""}`);
@@ -399,10 +400,11 @@
   function rememberCapture(capture) {
     const entry = { ...capture, number: ++history.sequence };
     history.entries.unshift(entry);
-    let bytes = entry.html.size;
+    let bytes = (entry.image ?? entry.html).size;
     let length = 1;
     while (length < MAX_RESULTS && length < history.entries.length) {
-      bytes += history.entries[length].html.size;
+      const previous = history.entries[length];
+      bytes += (previous.image ?? previous.html).size;
       if (bytes > HISTORY_BUDGET) break;
       length++;
     }
@@ -411,8 +413,8 @@
     renderHistory();
   }
 
-  async function captureThumbnail(bounds) {
-    if (!bounds || document.visibilityState !== "visible" || !document.hasFocus()) return null;
+  async function captureVisibleImage(type, mimeType) {
+    if (document.visibilityState !== "visible" || !document.hasFocus()) return null;
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
     const oldVisibility = root.style.visibility;
@@ -427,40 +429,66 @@
         }));
       });
       if (!painted || !document.hasFocus()) return null;
-      const image = await chrome.runtime.sendMessage({ type: "FIGMA_CAPTURE_PREVIEW" });
+      const image = await chrome.runtime.sendMessage({ type });
       if (!image || viewportWidth !== window.innerWidth || viewportHeight !== window.innerHeight) return null;
       const bytes = Uint8Array.from(atob(image.slice(image.indexOf(",") + 1)), (value) => value.charCodeAt(0));
-      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
-      try {
-        const scaleX = bitmap.width / viewportWidth;
-        const scaleY = bitmap.height / viewportHeight;
-        const width = bounds.right - bounds.left;
-        const height = bounds.bottom - bounds.top;
-        const scale = Math.min(1, 560 / width, 300 / height);
-        const canvas = createElement("canvas", { role: "img", "aria-label": "已采集网页的预览" });
-        canvas.width = Math.max(1, Math.round(width * scale));
-        canvas.height = Math.max(1, Math.round(height * scale));
-        canvas.getContext("2d").drawImage(bitmap, bounds.left * scaleX, bounds.top * scaleY,
-          width * scaleX, height * scaleY, 0, 0, canvas.width, canvas.height);
-        return canvas;
-      } finally {
-        bitmap.close();
-      }
-    } catch {
-      return null;
+      return { blob: new Blob([bytes], { type: mimeType }), viewportWidth, viewportHeight };
     } finally {
       root.style.visibility = oldVisibility;
     }
   }
 
-  async function writeClipboard(html) {
+  function makeThumbnail(bitmap, left, top, width, height) {
+    const scale = Math.min(1, 560 / width, 300 / height);
+    const canvas = createElement("canvas", { role: "img", "aria-label": "已采集网页的预览" });
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.getContext("2d").drawImage(bitmap, left, top, width, height, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
+  async function captureThumbnail(bounds) {
+    if (!bounds) return null;
+    try {
+      const shot = await captureVisibleImage("FIGMA_CAPTURE_PREVIEW", "image/jpeg");
+      if (!shot) return null;
+      const bitmap = await createImageBitmap(shot.blob);
+      try {
+        const scaleX = bitmap.width / shot.viewportWidth;
+        const scaleY = bitmap.height / shot.viewportHeight;
+        return makeThumbnail(bitmap, bounds.left * scaleX, bounds.top * scaleY,
+          (bounds.right - bounds.left) * scaleX, (bounds.bottom - bounds.top) * scaleY);
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  async function captureScreenshot() {
+    const shot = await captureVisibleImage("FIGMA_CAPTURE_SCREENSHOT", "image/png");
+    if (!shot) throw new Error("请保持此标签页在前台，再试一次。");
+    const bitmap = await createImageBitmap(shot.blob);
+    try {
+      return {
+        image: shot.blob, width: bitmap.width, height: bitmap.height, fonts: [],
+        thumbnail: makeThumbnail(bitmap, 0, 0, bitmap.width, bitmap.height),
+      };
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  async function writeClipboard(blob) {
     if (!document.hasFocus()) throw new Error("请回到采集页面后重新复制。");
     if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
-      await navigator.clipboard.write([new ClipboardItem({ "text/html": html })]);
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
       return;
     }
 
-    const text = await html.text();
+    if (blob.type !== "text/html") throw new Error("此页面无法复制图片，请在 HTTPS 页面重试。");
+    const text = await blob.text();
     const onCopy = (event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -480,8 +508,8 @@
     copying = true;
     updateControls();
     try {
-      await writeClipboard(entry.html);
-      const copied = entry.partial ? "已复制滚动到达的范围。" : "已复制。";
+      await writeClipboard(entry.image ?? entry.html);
+      const copied = entry.image ? "已复制截图。" : entry.partial ? "已复制滚动到达的范围。" : "已复制。";
       const missing = entry.missingAssets ? ` 有 ${entry.missingAssets} 项素材未能采集。` : "";
       showStatus(`${copied}回到 Figma 粘贴。${missing}`);
     } catch (error) {
@@ -508,7 +536,11 @@
       await settingsWrite;
       let capture;
       let label;
-      if (mode === "element") {
+      if (mode === "screenshot") {
+        label = "截图";
+        showStatus("正在截图…");
+        capture = await captureScreenshot();
+      } else if (mode === "element") {
         host.hidden = true;
         const element = await engine.pickElement();
         host.hidden = false;
@@ -544,7 +576,7 @@
           async onPreview(bounds) { thumbnail = await captureThumbnail(bounds); },
         });
       }
-      rememberCapture({ ...capture, label, partial, limitReason, thumbnail });
+      rememberCapture({ thumbnail, ...capture, label, partial, limitReason });
       await copyCapture();
     } catch (error) {
       showStatus(error.name === "AbortError" ? "已取消采集，滚动位置已恢复。" : `采集失败 · ${error.message}`);
@@ -597,6 +629,7 @@
   window.addEventListener("resize", showScopeOutline, { signal: listeners.signal });
   window.addEventListener("scroll", showScopeOutline, { capture: true, signal: listeners.signal });
   root.querySelector("#figmaScreenBtn").addEventListener("click", () => runCapture("screen"));
+  root.querySelector("#figmaScreenshotBtn").addEventListener("click", () => runCapture("screenshot"));
   root.querySelector("#figmaSelectBtn").addEventListener("click", () => runCapture("element"));
   root.querySelector("#figmaCaptureBtn").addEventListener("click", () => {
     host.hidden = true;

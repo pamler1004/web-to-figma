@@ -165,7 +165,7 @@ let tabActivation = 0;
 let nextPreviewTime = 0;
 chrome.tabs.onActivated.addListener(() => { tabActivation++; });
 
-async function capturePreview({ id, windowId, url }) {
+async function captureVisiblePage({ id, windowId, url }, options) {
   const activation = tabActivation;
   const now = Date.now();
   const turn = Math.max(now, nextPreviewTime);
@@ -174,15 +174,17 @@ async function capturePreview({ id, windowId, url }) {
   if (activation !== tabActivation) return null;
   const before = await chrome.tabs.get(id);
   if (!before.active || before.windowId !== windowId || before.url !== url || before.pendingUrl) return null;
-  const image = await chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 65 });
+  const image = await chrome.tabs.captureVisibleTab(windowId, options);
   const after = await chrome.tabs.get(id);
   return after.active && after.windowId === windowId && after.url === url
     && !after.pendingUrl && activation === tabActivation ? image : null;
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type === "FIGMA_CAPTURE_PREVIEW" && sender.tab?.id && sender.frameId === 0) {
-    capturePreview({ ...sender.tab, url: sender.url }).then(sendResponse, () => sendResponse(null));
+  const preview = message?.type === "FIGMA_CAPTURE_PREVIEW";
+  if ((preview || message?.type === "FIGMA_CAPTURE_SCREENSHOT") && sender.tab?.id && sender.frameId === 0) {
+    const options = preview ? { format: "jpeg", quality: 65 } : { format: "png" };
+    captureVisiblePage({ ...sender.tab, url: sender.url }, options).then(sendResponse, () => sendResponse(null));
     return true;
   }
   if (message?.type === "FIGMA_CAPTURE_FETCH_ASSET" && sender.tab && sender.frameId === 0) {
