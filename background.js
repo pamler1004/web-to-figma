@@ -1,4 +1,4 @@
-const CAPTURE_FILES = ["capture.js", "runner.js", "inpage-toolbar.js"];
+const ENGINE_FILES = ["capture.js", "runner.js"];
 const CONCURRENCY_KEY = "proxyFetchConcurrency";
 const DEFAULT_CONCURRENCY = 8;
 const CONCURRENCY_OPTIONS = new Set([4, 6, 8, 10, 12, 16, 20]);
@@ -17,8 +17,26 @@ async function openToolbar(tabId) {
   await chrome.scripting.executeScript({
     target: { tabId },
     world: "ISOLATED",
-    files: CAPTURE_FILES,
+    files: [...ENGINE_FILES, "inpage-toolbar.js"],
   });
+}
+
+async function prepareElementFrames(tabId, origin) {
+  const frames = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    args: [origin],
+    func: (origin) => {
+      if (window === top || location.origin !== origin) return false;
+      const iframe = window.frameElement;
+      return Boolean(iframe?.clientWidth && iframe.clientHeight);
+    },
+  });
+  const documents = frames.filter(({ result }) => result);
+  // Pin injection to the discovered document if a frame navigates in the meantime.
+  await Promise.allSettled(documents.map(({ documentId }) => chrome.scripting.executeScript({
+    target: { tabId, documentIds: [documentId] },
+    files: ENGINE_FILES,
+  })));
 }
 
 function setConcurrency(value) {
@@ -181,13 +199,18 @@ async function captureVisiblePage({ id, windowId, url }, options) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "FIGMA_PREPARE_ELEMENT_FRAMES" && sender.tab?.id && sender.frameId === 0) {
+    prepareElementFrames(sender.tab.id, sender.origin).then(sendResponse, () => sendResponse(null));
+    return true;
+  }
   const preview = message?.type === "FIGMA_CAPTURE_PREVIEW";
   if ((preview || message?.type === "FIGMA_CAPTURE_SCREENSHOT") && sender.tab?.id && sender.frameId === 0) {
     const options = preview ? { format: "jpeg", quality: 65 } : { format: "png" };
     captureVisiblePage({ ...sender.tab, url: sender.url }, options).then(sendResponse, () => sendResponse(null));
     return true;
   }
-  if (message?.type === "FIGMA_CAPTURE_FETCH_ASSET" && sender.tab && sender.frameId === 0) {
+  if (message?.type === "FIGMA_CAPTURE_FETCH_ASSET" && sender.tab
+    && (sender.frameId === 0 || sender.tab.url && sender.origin === new URL(sender.tab.url).origin)) {
     proxyFetchAsset(message.url).then(sendResponse);
     return true;
   }

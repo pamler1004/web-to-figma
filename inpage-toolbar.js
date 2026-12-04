@@ -520,6 +520,16 @@
     }
   }
 
+  function elementFrames(doc, frames = []) {
+    for (const iframe of doc.querySelectorAll("iframe")) {
+      const child = iframe.contentDocument;
+      if (!child?.defaultView || !iframe.clientWidth || !iframe.clientHeight) continue;
+      frames.push(child.defaultView);
+      elementFrames(child, frames);
+    }
+    return frames;
+  }
+
   async function runCapture(mode) {
     if (busy || copying) return;
     busy = true;
@@ -541,14 +551,21 @@
         showStatus("正在截图…");
         capture = await captureScreenshot();
       } else if (mode === "element") {
+        let frames = elementFrames(document);
+        if (frames.some((frame) => !frame.webToFigmaRunner)) {
+          await chrome.runtime.sendMessage({ type: "FIGMA_PREPARE_ELEMENT_FRAMES" });
+          frames = elementFrames(document);
+        }
         host.hidden = true;
-        const element = await engine.pickElement();
+        const element = await engine.pickElement(undefined, frames.filter((frame) => frame.webToFigmaRunner));
         host.hidden = false;
         if (!element) return;
         label = "元素";
         showStatus("正在采集选中的元素…");
-        thumbnail = await captureThumbnail(runner.visibleBounds(element));
-        capture = await runner.captureElement(element);
+        const selectionRunner = element.ownerDocument.defaultView?.webToFigmaRunner;
+        if (!element.isConnected || !selectionRunner) throw new Error("选中的元素已从网页移除，请重新选取。");
+        thumbnail = await captureThumbnail(runner.visibleBounds(element, engine.topElementRect(element)));
+        capture = await selectionRunner.captureElement(element);
       } else if (mode === "screen") {
         label = "当前屏";
         showStatus("正在采集当前屏…");

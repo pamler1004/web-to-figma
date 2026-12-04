@@ -309,9 +309,9 @@
     return right > left && bottom > top ? { left, top, right, bottom } : null;
   }
 
-  function visibleBounds(element) {
+  function visibleBounds(element, rect = element?.getBoundingClientRect()) {
     const viewport = viewportBounds();
-    return element ? intersect(viewport, element.getBoundingClientRect()) : viewport;
+    return rect ? intersect(viewport, rect) : viewport;
   }
 
   function sizeViewportCapture(result, bounds) {
