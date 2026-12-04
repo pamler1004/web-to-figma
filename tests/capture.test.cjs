@@ -57,6 +57,7 @@ function makePage({ height = 3600, grows = false, scrollY = 0, inner = false } =
   return {
     runner: window.webToFigmaRunner,
     window,
+    document,
     scrolls,
     feed,
     innerScrolls,
@@ -70,11 +71,11 @@ test("pause holds the scroll position, then stop captures the portion reached", 
   const job = page.runner.capturePage(control);
   control.pause();
   await new Promise((resolve) => setTimeout(resolve, 200));
-  assert.deepEqual(page.scrolls, [0, 640]);
+  assert.deepEqual(page.scrolls, [0]);
 
   control.stop();
   assert.equal(await job, "capture");
-  assert.equal(page.serialized.options.limitHeight, 1440);
+  assert.equal(page.serialized.options.limitHeight, 800);
   assert.equal(page.serialized.scrollY, 0);
   assert.equal(page.window.scrollY, 100);
 });
@@ -152,19 +153,19 @@ test("a short document fits rendered content and clips descendants of a scrollab
   assert.equal(root.rect.height, 400);
 });
 
-test("a fixed-height page scrolls its main feed, stops there, and restores that feed", async () => {
+test("stopping a paused nested capture exports the initial viewport and restores the feed", async () => {
   const page = makePage({ height: 800, inner: true, grows: true });
   const control = page.runner.createScrollControl();
   const job = page.runner.capturePage(control);
   control.pause();
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual(page.innerScrolls, [0, 480]);
+  assert.deepEqual(page.innerScrolls, [0]);
 
   control.stop();
   assert.equal(await job, "capture");
   assert.equal(page.serialized.target, page.feed);
   assert.equal(page.serialized.innerScrollTop, 0);
-  assert.equal(page.serialized.options.limitHeight, 1182);
+  assert.equal(page.serialized.options.limitHeight, 702);
   assert.equal(page.feed.scrollTop, 70);
   assert.deepEqual(page.scrolls, []);
 
@@ -174,9 +175,9 @@ test("a fixed-height page scrolls its main feed, stops there, and restores that 
     documentRect: { height: 2700, width: 620 },
   };
   page.serialized.options.transform(result);
-  assert.equal(result.viewportRect.height, 1084);
-  assert.equal(result.documentRect.height, 1084);
-  assert.equal(result.root.rect.height, 1084);
+  assert.equal(result.viewportRect.height, 604);
+  assert.equal(result.documentRect.height, 604);
+  assert.equal(result.root.rect.height, 604);
 });
 
 test("small document overflow does not take priority over the main scroll area", async () => {
@@ -253,4 +254,26 @@ test("whole-page capture scrolls the inner feed and expands it inside the export
   assert.equal(body.rect.height, 2304);
   assert.equal(header.rect.height, 100);
   assert.equal(sidebar.rect.height, 700);
+});
+
+test("visible pending images delay movement while later segments can continue", async () => {
+  const page = makePage({ height: 1600 });
+  const image = {
+    localName: "img",
+    complete: false,
+    getBoundingClientRect: () => ({ left: 10, top: 30, right: 70, bottom: 80 }),
+  };
+  page.document.querySelectorAll = () => [image];
+  const positionsWhileWaiting = [];
+  const control = {
+    mode: "running",
+    async wait() {
+      positionsWhileWaiting.push(page.window.scrollY);
+      if (positionsWhileWaiting.length === 2) image.complete = true;
+    },
+  };
+
+  await page.runner.capturePage(control);
+  assert.deepEqual(positionsWhileWaiting.slice(0, 2), [0, 0]);
+  assert.ok(positionsWhileWaiting.some((position) => position > 0));
 });

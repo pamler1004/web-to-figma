@@ -476,7 +476,7 @@
         }, {
           area,
           onProgress(height, atBottom) {
-            showStatus(`已覆盖 ${height} px · ${atBottom ? "正在等待新内容" : "正在向下滚动"}`);
+            showStatus(`已覆盖 ${height} px · ${atBottom ? "正在等待后续内容" : "正在滚动并等待素材"}`);
           },
           async onPreview(bounds) { thumbnail = await captureThumbnail(bounds); },
         });

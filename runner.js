@@ -1,9 +1,12 @@
 (() => {
   const MAX_SCROLL_STEPS = 24;
-  const SCROLL_DELAY_MS = 150;
-  const BOTTOM_DELAY_MS = 650;
+  const SCROLL_DELAY_MS = 420;
+  const MEDIA_POLL_MS = 150;
+  const MAX_MEDIA_POLLS = 6;
+  const BOTTOM_DELAY_MS = 1600;
   const MAX_BOTTOM_CHECKS = 4;
   const ASSET_READY_TIMEOUT_MS = 2000;
+  const SCROLL_ASSET_READY_TIMEOUT_MS = 4500;
 
   function canScrollVertically(element) {
     return element.clientHeight > 0
@@ -74,6 +77,7 @@
   function createScroller(area) {
     const element = area || document.scrollingElement || document.documentElement;
     return {
+      area,
       get height() { return element.scrollHeight; },
       get viewportHeight() { return area ? area.clientHeight : window.innerHeight; },
       get top() { return area ? area.scrollTop : window.scrollY; },
@@ -118,12 +122,33 @@
     throw error;
   }
 
+  async function waitAtScrollPosition(control, scroller) {
+    await control.wait(SCROLL_DELAY_MS);
+    if (control.mode !== "running") return;
+
+    const root = scroller.area || document;
+    const bounds = visibleBounds(scroller.area);
+    if (!bounds) return;
+    for (let attempt = 0; attempt < MAX_MEDIA_POLLS && control.mode === "running"; attempt++) {
+      const pending = Array.from(root.querySelectorAll?.("img,video") ?? []).some((media) => {
+        const loading = media.localName === "img"
+          ? !media.complete
+          : !media.poster && media.networkState === 2 && media.readyState < 2;
+        return loading && intersect(bounds, media.getBoundingClientRect());
+      });
+      if (!pending) return;
+      await control.wait(MEDIA_POLL_MS);
+    }
+  }
+
   async function preparePage(control, scroller, onProgress) {
     checkCanceled(control);
     const initialHeight = scroller.height;
     if (initialHeight <= scroller.viewportHeight) return;
 
     scroller.move(0);
+    onProgress?.(scroller.viewportHeight, false);
+    await waitAtScrollPosition(control, scroller);
     let reached = 0;
     let steps = 0;
     let settledHeight;
@@ -155,7 +180,7 @@
       const step = Math.max(1, Math.floor(scroller.viewportHeight * 0.8));
       scroller.move(Math.min(bottom, scroller.top + step));
       steps++;
-      await control.wait(SCROLL_DELAY_MS);
+      await waitAtScrollPosition(control, scroller);
     }
   }
 
@@ -206,7 +231,7 @@
     }
   }
 
-  async function waitForAssetsReady(images, limitHeight, bounds) {
+  async function waitForAssetsReady(images, limitHeight, bounds, timeout = ASSET_READY_TIMEOUT_MS) {
     const pending = images.filter((image) => !image.closest("[data-h2d-ignore='true']")
       && !image.complete
       && (limitHeight === undefined || image.getBoundingClientRect().top < limitHeight)
@@ -222,7 +247,7 @@
       }
       await Promise.race([
         Promise.allSettled(ready),
-        new Promise((resolve) => { timer = setTimeout(resolve, ASSET_READY_TIMEOUT_MS); }),
+        new Promise((resolve) => { timer = setTimeout(resolve, timeout); }),
       ]);
     } finally {
       clearTimeout(timer);
@@ -337,7 +362,8 @@
       return await window.webToFigmaEngine.serialize(area || document, {
         limitHeight: clipBottom,
         expandedArea,
-        waitForAssetsReady,
+        waitForAssetsReady: (images, limit, bounds) =>
+          waitForAssetsReady(images, limit, bounds, SCROLL_ASSET_READY_TIMEOUT_MS),
         transform(result, areaId) {
           if (area) sizeScrollArea(result, area, limitHeight);
           else if (expandedArea) sizePageWithScrollArea(result, expandedArea, areaId, limitHeight);
