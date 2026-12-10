@@ -1,4 +1,5 @@
 const ENGINE_FILES = ["capture.js", "runner.js"];
+const RESTRICTED_PAGE_HINT = "此页面无法采集。请切换到普通网页后重试。";
 const CONCURRENCY_KEY = "proxyFetchConcurrency";
 const DEFAULT_CONCURRENCY = 8;
 const CONCURRENCY_OPTIONS = new Set([4, 6, 8, 10, 12, 16, 20]);
@@ -13,17 +14,28 @@ let cacheChars = 0;
 let active = 0;
 let concurrency = DEFAULT_CONCURRENCY;
 
-async function openToolbar(tabId, mode) {
-  const [{ documentId }] = await chrome.scripting.executeScript({
-    target: { tabId },
-    world: "ISOLATED",
-    files: [...ENGINE_FILES, "inpage-toolbar.js"],
-  });
-  await chrome.scripting.executeScript({
-    target: { tabId, documentIds: [documentId] },
-    args: [mode ?? null],
-    func: (mode) => { window.webToFigmaOpenToolbar(mode); },
-  });
+async function openToolbar(tab, mode) {
+  if (!tab?.id) throw new Error("没有可采集的标签页");
+  const { id: tabId, url } = tab;
+  if (!url || /^(?:chrome|chrome-untrusted|chrome-search|devtools):/i.test(url)) return false;
+
+  try {
+    const [{ documentId }] = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "ISOLATED",
+      files: [...ENGINE_FILES, "inpage-toolbar.js"],
+    });
+    await chrome.scripting.executeScript({
+      target: { tabId, documentIds: [documentId] },
+      args: [mode ?? null],
+      func: (mode) => { window.webToFigmaOpenToolbar(mode); },
+    });
+  } catch (error) {
+    // The tab may have navigated after the click or shortcut was dispatched.
+    if (error.message?.startsWith("Cannot access a chrome:// URL")) return false;
+    throw error;
+  }
+  return true;
 }
 
 async function prepareElementFrames(tabId, origin) {
@@ -175,23 +187,23 @@ async function proxyFetchAsset(rawUrl) {
   return task;
 }
 
-chrome.action.onClicked.addListener(async (tab) => {
+async function launchCapture(tab, mode) {
   if (!tab?.id) return;
   try {
-    await openToolbar(tab.id);
+    if (await openToolbar(tab, mode)) return;
+    await Promise.allSettled([
+      chrome.action.setTitle({ tabId: tab.id, title: RESTRICTED_PAGE_HINT }),
+      chrome.action.setBadgeText({ tabId: tab.id, text: "!" }),
+    ]);
   } catch (error) {
     console.error("Toolbar injection failed:", error);
   }
-});
+}
 
-async function handleCaptureCommand(command, tab) {
-  if (!tab?.id) return;
-  const mode = command === "capture-element" ? "element" : "screen";
-  try {
-    await openToolbar(tab.id, mode);
-  } catch (error) {
-    console.error("Keyboard capture failed:", error);
-  }
+chrome.action.onClicked.addListener(launchCapture);
+
+function handleCaptureCommand(command, tab) {
+  return launchCapture(tab, command === "capture-element" ? "element" : "screen");
 }
 
 chrome.commands.onCommand.addListener(handleCaptureCommand);
@@ -235,11 +247,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message?.type === "FIGMA_CAPTURE_START" && sender.url === chrome.runtime.getURL("popup.html")) {
     chrome.tabs.query({ active: true, currentWindow: true })
-      .then(([tab]) => {
-        if (!tab?.id) throw new Error("没有可采集的标签页");
-        return openToolbar(tab.id);
-      })
-      .then(() => sendResponse({ ok: true }), (error) => sendResponse({ ok: false, error: error.message }));
+      .then(([tab]) => openToolbar(tab))
+      .then(
+        (opened) => sendResponse(opened ? { ok: true } : { ok: false, error: RESTRICTED_PAGE_HINT }),
+        (error) => sendResponse({ ok: false, error: error.message }),
+      );
     return true;
   }
 });
