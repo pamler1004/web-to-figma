@@ -27,6 +27,7 @@
   function createStyle() {
     const style = new CSSStyleSheet();
     style.replaceSync(`
+      :host([hidden]) { display: none !important; }
       #${ROOT_ID} {
         position: fixed;
         top: 16px;
@@ -202,6 +203,7 @@
       createButton("figmaScreenshotBtn", "截图复制", "secondary"),
       createButton("figmaSelectBtn", "选取元素", "secondary"),
       createButton("figmaCaptureBtn", "滚动采集", "secondary"));
+    const shortcuts = createElement("p", { class: "hint", id: "figmaCaptureShortcuts" });
     const scope = createElement("section", { class: "scope hidden", id: "figmaScope", "aria-label": "滚动范围", tabindex: "-1" },
       createElement("p", { class: "hint", id: "figmaScopeLabel" }),
       createElement("p", { class: "hint", id: "figmaScopeHint" }),
@@ -219,7 +221,7 @@
         createButton("figmaRetryCopyBtn", "重新复制"),
         createButton("figmaClearHistory", "清空采集", "secondary")));
     const hint = createElement("p", { class: "hint" }, "跨域图片加载失败时可开启代理。");
-    const body = createElement("div", { class: "body" }, actions, scope, scrollActions, status, result,
+    const body = createElement("div", { class: "body" }, actions, shortcuts, scope, scrollActions, status, result,
       createElement("details", {},
         createElement("summary", { class: "hint" }, "图片设置"), proxy, concurrencyRow, hint));
     return createElement("section", { id: ROOT_ID }, header, body);
@@ -227,6 +229,7 @@
 
   const host = document.createElement("div");
   host.id = HOST_ID;
+  host.hidden = true;
   host.setAttribute("data-h2d-ignore", "true");
   const shadow = host.attachShadow({ mode: "closed" });
   const root = createToolbar();
@@ -241,6 +244,7 @@
   const concurrency = root.querySelector("#figmaProxyConcurrency");
   const concurrencyRow = root.querySelector("#figmaConcurrencyRow");
   const actions = root.querySelector("#figmaCaptureActions");
+  const shortcuts = root.querySelector("#figmaCaptureShortcuts");
   const scope = root.querySelector("#figmaScope");
   const scopeLabel = root.querySelector("#figmaScopeLabel");
   const scopeHint = root.querySelector("#figmaScopeHint");
@@ -278,6 +282,7 @@
   function updateControls() {
     close.disabled = toggle.disabled = concurrency.disabled = busy || copying;
     actions.classList.toggle("hidden", busy || choosingScope);
+    shortcuts.hidden = busy || choosingScope;
     scope.classList.toggle("hidden", busy || !choosingScope);
     result.classList.toggle("hidden", busy || !history.selected);
     actions.inert = scope.inert = tray.inert = copying;
@@ -541,9 +546,10 @@
     return frames.filter((frame) => frame.webToFigmaRunner);
   }
 
-  async function runCapture(mode) {
+  async function runCapture(mode, { keyboard = false } = {}) {
     if (busy || copying) return;
     busy = true;
+    if (keyboard) host.hidden = true;
     clearScopeHover();
     choosingScope = false;
     scopeConfirmed = false;
@@ -564,21 +570,22 @@
       } else if (mode === "element") {
         const frames = await prepareCaptureFrames();
         host.hidden = true;
-        const element = await engine.pickElement(undefined, frames);
-        host.hidden = false;
+        const element = await engine.pickElement(undefined, frames, { keyboard });
+        host.hidden = keyboard;
         if (!element) return;
         label = "元素";
         showStatus("正在采集选中的元素…");
         const selectionRunner = element.ownerDocument.defaultView?.webToFigmaRunner;
         if (!element.isConnected || !selectionRunner) throw new Error("选中的元素已从网页移除，请重新选取。");
-        thumbnail = await captureThumbnail(runner.visibleBounds(element, engine.topElementRect(element)));
+        const bounds = runner.visibleBounds(element, engine.topElementRect(element));
         capture = await selectionRunner.captureElement(element);
+        thumbnail = await captureThumbnail(bounds);
       } else if (mode === "screen") {
         label = "当前屏";
         showStatus("正在采集当前屏…");
         await prepareCaptureFrames();
-        thumbnail = await captureThumbnail(runner.visibleBounds());
         capture = await runner.captureScreen();
+        thumbnail = await captureThumbnail(runner.visibleBounds());
       } else {
         label = area ? "滚动区" : "整页";
         control = runner.createScrollControl();
@@ -614,11 +621,20 @@
     }
   }
 
+  window.webToFigmaOpenToolbar = (mode) => {
+    if (mode) {
+      void runCapture(mode, { keyboard: true });
+    } else if (!busy) {
+      host.hidden = false;
+    }
+  };
+
   close.addEventListener("click", () => {
     clearScopeHover();
     listeners.abort();
     host.remove();
     delete window.webToFigmaPanel;
+    delete window.webToFigmaOpenToolbar;
   });
   window.addEventListener("pointermove", updateHoveredScope, {
     capture: true, passive: true, signal: listeners.signal,
@@ -706,6 +722,17 @@
   });
   renderHistory();
   updateControls();
+
+  chrome.runtime.sendMessage({ type: "FIGMA_CAPTURE_SHORTCUTS" }).then((commands) => {
+    const keys = Object.fromEntries(commands.map(({ name, shortcut }) => [name, shortcut]));
+    const labels = [
+      keys["capture-element"] && `选取元素 ${keys["capture-element"]}`,
+      keys["capture-screen"] && `当前屏 ${keys["capture-screen"]}`,
+    ].filter(Boolean);
+    shortcuts.textContent = labels.length
+      ? `悬停或展开菜单后按快捷键。 ${labels.join(" · ")}`
+      : "可在 Chrome 的扩展程序快捷键设置中绑定采集按键。";
+  }).catch(() => {});
 
   function saveSetting(values) {
     settingsWrite = chrome.storage.local.set(values).catch((error) => {

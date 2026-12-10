@@ -17,6 +17,15 @@ A Chrome extension that copies web content as editable layers or a screenshot fo
 
 Choose **截图复制** (Copy screenshot) for canvas editors, maps, or other pages that are missing content in the layer capture. Pan and zoom to frame the content first. The extension copies the visible page as a PNG image and hides its panel during the screenshot. Paste it into Figma as a single image layer. The screenshot appears in the capture tray and can be copied again.
 
+### Capture an open menu or hover state
+
+Keep the pointer on the webpage after opening the dropdown or triggering the hover state. You can use these shortcuts with the extension panel closed:
+
+- **Alt+Shift+Y** (**Option+Shift+Y** on Mac) highlights the element under the pointer. Move onto the expanded menu if needed, use **↑** or **↓** to adjust the selection, and press **Enter** to copy. Press **Escape** to cancel.
+- **Alt+Shift+U** (**Option+Shift+U** on Mac) copies the current screen, including visible overlays such as tooltips that disappear if you move the pointer.
+
+Both shortcuts copy editable layers. You can change the bindings at `chrome://extensions/shortcuts`. Native browser popups, such as the option list of a standard HTML select, are rendered outside the webpage.
+
 Current screen includes visible content inside same-origin iframes as editable layers. Element selection also works inside those frames.
 
 Enable the optional image proxy if cross-origin images are missing. Only content currently present in the page can be captured. Sites that replace offscreen rows as you scroll may require several separate element captures.

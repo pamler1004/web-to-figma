@@ -13,6 +13,16 @@
     "service_worker": "background.js",
     "type": "module"
   },
+  "commands": {
+    "capture-element": {
+      "suggested_key": "Alt+Shift+Y",
+      "description": "选取鼠标下的元素"
+    },
+    "capture-screen": {
+      "suggested_key": "Alt+Shift+U",
+      "description": "采集当前屏"
+    }
+  },
   "icons": {
     "16": "logo/icon16.png",
     "48": "logo/icon48.png",

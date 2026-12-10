@@ -13,11 +13,16 @@ let cacheChars = 0;
 let active = 0;
 let concurrency = DEFAULT_CONCURRENCY;
 
-async function openToolbar(tabId) {
-  await chrome.scripting.executeScript({
+async function openToolbar(tabId, mode) {
+  const [{ documentId }] = await chrome.scripting.executeScript({
     target: { tabId },
     world: "ISOLATED",
     files: [...ENGINE_FILES, "inpage-toolbar.js"],
+  });
+  await chrome.scripting.executeScript({
+    target: { tabId, documentIds: [documentId] },
+    args: [mode ?? null],
+    func: (mode) => { window.webToFigmaOpenToolbar(mode); },
   });
 }
 
@@ -179,6 +184,18 @@ chrome.action.onClicked.addListener(async (tab) => {
   }
 });
 
+async function handleCaptureCommand(command, tab) {
+  if (!tab?.id) return;
+  const mode = command === "capture-element" ? "element" : "screen";
+  try {
+    await openToolbar(tab.id, mode);
+  } catch (error) {
+    console.error("Keyboard capture failed:", error);
+  }
+}
+
+chrome.commands.onCommand.addListener(handleCaptureCommand);
+
 let tabActivation = 0;
 let nextPreviewTime = 0;
 chrome.tabs.onActivated.addListener(() => { tabActivation++; });
@@ -201,6 +218,10 @@ async function captureVisiblePage({ id, windowId, url }, options) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "FIGMA_PREPARE_ELEMENT_FRAMES" && sender.tab?.id && sender.frameId === 0) {
     prepareElementFrames(sender.tab.id, sender.origin).then(sendResponse, () => sendResponse(null));
+    return true;
+  }
+  if (message?.type === "FIGMA_CAPTURE_SHORTCUTS" && sender.tab?.id && sender.frameId === 0) {
+    chrome.commands.getAll().then(sendResponse, () => sendResponse([]));
     return true;
   }
   const preview = message?.type === "FIGMA_CAPTURE_PREVIEW";
