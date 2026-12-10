@@ -142,6 +142,18 @@
         cursor: pointer;
         transition: transform 0.08s ease, box-shadow 0.2s ease, background 0.15s ease;
       }
+      #${ROOT_ID} .capture kbd:not([hidden]) {
+        display: block;
+        width: fit-content;
+        max-width: 100%;
+        margin: 4px auto 0;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: color-mix(in srgb, currentColor 12%, transparent);
+        font: 11px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        overflow-wrap: anywhere;
+      }
+      #${ROOT_ID} .shortcut-help { grid-column: 1 / -1; }
       #${ROOT_ID} .capture:hover { background: #1f2937; box-shadow: 0 6px 16px rgba(17, 24, 39, 0.2); }
       #${ROOT_ID} .capture:active { transform: translateY(1px); }
       #${ROOT_ID} .capture:disabled { opacity: 0.65; cursor: default; }
@@ -173,8 +185,10 @@
     return element;
   }
 
-  function createButton(id, label, extraClass = "") {
-    return createElement("button", { id, type: "button", class: `capture ${extraClass}` }, label);
+  function createButton(id, label, extraClass = "", command) {
+    const button = createElement("button", { id, type: "button", class: `capture ${extraClass}` }, label);
+    if (command) button.append(createElement("kbd", { "data-command": command, hidden: "" }));
+    return button;
   }
 
   function createToolbar() {
@@ -199,11 +213,12 @@
     }, "图片采集并发", concurrency);
 
     const actions = createElement("div", { class: "actions", id: "figmaCaptureActions" },
-      createButton("figmaScreenBtn", "当前屏"),
+      createButton("figmaScreenBtn", "当前屏", "", "capture-screen"),
       createButton("figmaScreenshotBtn", "截图复制", "secondary"),
-      createButton("figmaSelectBtn", "选取元素", "secondary"),
-      createButton("figmaCaptureBtn", "滚动采集", "secondary"));
-    const shortcuts = createElement("p", { class: "hint", id: "figmaCaptureShortcuts" });
+      createButton("figmaSelectBtn", "选取元素", "secondary", "capture-element"),
+      createButton("figmaCaptureBtn", "滚动采集", "secondary"),
+      createElement("p", { class: "hint shortcut-help", hidden: "" },
+        "可在 Chrome 的扩展程序快捷键设置中绑定按键。"));
     const scope = createElement("section", { class: "scope hidden", id: "figmaScope", "aria-label": "滚动范围", tabindex: "-1" },
       createElement("p", { class: "hint", id: "figmaScopeLabel" }),
       createElement("p", { class: "hint", id: "figmaScopeHint" }),
@@ -221,7 +236,7 @@
         createButton("figmaRetryCopyBtn", "重新复制"),
         createButton("figmaClearHistory", "清空采集", "secondary")));
     const hint = createElement("p", { class: "hint" }, "跨域图片加载失败时可开启代理。");
-    const body = createElement("div", { class: "body" }, actions, shortcuts, scope, scrollActions, status, result,
+    const body = createElement("div", { class: "body" }, actions, scope, scrollActions, status, result,
       createElement("details", {},
         createElement("summary", { class: "hint" }, "图片设置"), proxy, concurrencyRow, hint));
     return createElement("section", { id: ROOT_ID }, header, body);
@@ -244,7 +259,8 @@
   const concurrency = root.querySelector("#figmaProxyConcurrency");
   const concurrencyRow = root.querySelector("#figmaConcurrencyRow");
   const actions = root.querySelector("#figmaCaptureActions");
-  const shortcuts = root.querySelector("#figmaCaptureShortcuts");
+  const shortcutKeys = actions.querySelectorAll("kbd");
+  const shortcutHelp = actions.querySelector(".shortcut-help");
   const scope = root.querySelector("#figmaScope");
   const scopeLabel = root.querySelector("#figmaScopeLabel");
   const scopeHint = root.querySelector("#figmaScopeHint");
@@ -282,7 +298,6 @@
   function updateControls() {
     close.disabled = toggle.disabled = concurrency.disabled = busy || copying;
     actions.classList.toggle("hidden", busy || choosingScope);
-    shortcuts.hidden = busy || choosingScope;
     scope.classList.toggle("hidden", busy || !choosingScope);
     result.classList.toggle("hidden", busy || !history.selected);
     actions.inert = scope.inert = tray.inert = copying;
@@ -621,7 +636,25 @@
     }
   }
 
+  async function updateShortcuts() {
+    try {
+      const commands = await chrome.runtime.sendMessage({ type: "FIGMA_CAPTURE_SHORTCUTS" });
+      const keys = Object.fromEntries(commands.map(({ name, shortcut }) => [name, shortcut]));
+      let missing = false;
+      for (const key of shortcutKeys) {
+        const shortcut = keys[key.dataset.command];
+        key.textContent = shortcut || "";
+        key.hidden = !shortcut;
+        if (!shortcut) missing = true;
+      }
+      shortcutHelp.hidden = !missing;
+    } catch {
+      // The buttons still work if Chrome cannot read the shortcuts.
+    }
+  }
+
   window.webToFigmaOpenToolbar = (mode) => {
+    void updateShortcuts();
     if (mode) {
       void runCapture(mode, { keyboard: true });
     } else if (!busy) {
@@ -722,17 +755,6 @@
   });
   renderHistory();
   updateControls();
-
-  chrome.runtime.sendMessage({ type: "FIGMA_CAPTURE_SHORTCUTS" }).then((commands) => {
-    const keys = Object.fromEntries(commands.map(({ name, shortcut }) => [name, shortcut]));
-    const labels = [
-      keys["capture-element"] && `选取元素 ${keys["capture-element"]}`,
-      keys["capture-screen"] && `当前屏 ${keys["capture-screen"]}`,
-    ].filter(Boolean);
-    shortcuts.textContent = labels.length
-      ? `悬停或展开菜单后按快捷键。 ${labels.join(" · ")}`
-      : "可在 Chrome 的扩展程序快捷键设置中绑定采集按键。";
-  }).catch(() => {});
 
   function saveSetting(values) {
     settingsWrite = chrome.storage.local.set(values).catch((error) => {
