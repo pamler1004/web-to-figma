@@ -79,55 +79,140 @@
       }
       #${ROOT_ID} .close:hover { background: #f3f4f6; color: #374151; }
       #${ROOT_ID} .body { padding: 12px; display: grid; gap: 10px; }
-      #${ROOT_ID} .row {
+      #${ROOT_ID} .image-settings {
+        border-top: 1px solid #e5e7eb;
+        padding-top: 6px;
+      }
+      #${ROOT_ID} .image-settings summary {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-height: 34px;
+        padding: 6px 8px;
+        border-radius: 7px;
+        font-size: 13px;
+        font-weight: 600;
+        list-style: none;
+        cursor: pointer;
+      }
+      #${ROOT_ID} .image-settings summary::-webkit-details-marker { display: none; }
+      #${ROOT_ID} .image-settings summary:hover { background: #f3f4f6; }
+      #${ROOT_ID} .settings-state {
+        margin-left: auto;
+        color: #6b7280;
+        font-size: 12px;
+        font-weight: 400;
+      }
+      #${ROOT_ID} .image-settings[open] .settings-state { display: none; }
+      #${ROOT_ID} .image-settings summary::after,
+      #${ROOT_ID} .settings-select::after {
+        content: "";
+        width: 6px;
+        height: 6px;
+        flex: none;
+        border-right: 1.5px solid #6b7280;
+        border-bottom: 1.5px solid #6b7280;
+        transform: translateY(-1px) rotate(45deg);
+      }
+      #${ROOT_ID} .image-settings[open] summary::after {
+        margin-left: auto;
+        transform: translateY(2px) rotate(225deg);
+      }
+      #${ROOT_ID} .settings-body { padding: 8px 8px 4px; }
+      #${ROOT_ID} .settings-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 12px;
+        min-height: 32px;
         font-size: 13px;
       }
+      #${ROOT_ID} .settings-proxy { cursor: pointer; }
+      #${ROOT_ID} .settings-proxy:has(input:disabled) { cursor: default; }
+      #${ROOT_ID} .settings-copy { display: grid; gap: 3px; }
+      #${ROOT_ID} .settings-copy .hint { line-height: 1.5; }
       #${ROOT_ID} .switch {
         position: relative;
         display: inline-flex;
-        width: 40px;
+        width: 38px;
         height: 22px;
-        flex-shrink: 0;
+        flex: none;
       }
       #${ROOT_ID} .switch input {
         position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
         opacity: 0;
-        width: 0;
-        height: 0;
+        cursor: inherit;
       }
       #${ROOT_ID} .switch-slider {
         width: 100%;
         height: 100%;
+        border: 1px solid #8a95a5;
         border-radius: 999px;
-        background: #d1d5db;
-        transition: background 0.18s ease;
+        background: #e5e7eb;
         position: relative;
+        pointer-events: none;
+        transition: background 0.18s ease, border-color 0.18s ease;
+      }
+      #${ROOT_ID} .settings-proxy:hover input:not(:checked, :disabled) + .switch-slider {
+        background: #d9dee5;
       }
       #${ROOT_ID} .switch-slider::after {
         content: "";
         position: absolute;
         top: 2px;
         left: 2px;
-        width: 18px;
-        height: 18px;
+        width: 16px;
+        height: 16px;
         border-radius: 50%;
         background: #ffffff;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
         transition: transform 0.18s ease;
       }
-      #${ROOT_ID} .switch input:checked + .switch-slider { background: #111827; }
-      #${ROOT_ID} .switch input:checked + .switch-slider::after { transform: translateX(18px); }
-      #${ROOT_ID} select {
-        min-width: 88px;
-        padding: 4px 6px;
-        border-radius: 8px;
-        border: 1px solid #d1d5db;
+      #${ROOT_ID} .switch input:checked + .switch-slider {
+        border-color: #111827;
+        background: #111827;
+      }
+      #${ROOT_ID} .switch input:checked + .switch-slider::after { transform: translateX(16px); }
+      #${ROOT_ID} .switch input:disabled + .switch-slider { opacity: 0.55; }
+      #${ROOT_ID} .settings-concurrency {
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid #e5e7eb;
+      }
+      #${ROOT_ID} .settings-select { position: relative; flex: none; }
+      #${ROOT_ID} .settings-select::after {
+        position: absolute;
+        right: 9px;
+        top: calc(50% - 4px);
+        pointer-events: none;
+      }
+      #${ROOT_ID} .settings-select select {
+        appearance: none;
+        min-height: 32px;
+        min-width: 69px;
+        padding: 4px 22px 4px 8px;
+        border: 1px solid #8a95a5;
+        border-radius: 7px;
         background: #fff;
-        color: #111827;
+        color: inherit;
+        font: inherit;
+        font-variant-numeric: tabular-nums;
+        cursor: pointer;
+      }
+      #${ROOT_ID} .settings-select select:hover:not(:disabled) { background: #f3f4f6; }
+      #${ROOT_ID} .settings-select select:disabled { cursor: default; opacity: 0.55; }
+      #${ROOT_ID} .image-settings summary:focus-visible,
+      #${ROOT_ID} .settings-select select:focus-visible,
+      #${ROOT_ID} .switch input:focus-visible + .switch-slider {
+        outline: 2px solid #2563eb;
+        outline-offset: 2px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #${ROOT_ID} .switch-slider, #${ROOT_ID} .switch-slider::after { transition: none; }
       }
       #${ROOT_ID} .hint { font-size: 12px; color: #6b7280; margin: 0; }
       #${ROOT_ID} .actions { display: grid; gap: 8px; }
@@ -206,16 +291,25 @@
     }, "×");
     const header = createElement("div", { class: "bar" }, title, closeButton);
 
-    const proxyInput = createElement("input", { id: "figmaProxyToggle", type: "checkbox" });
-    const proxySwitch = createElement("span", { class: "switch" },
-      proxyInput, createElement("span", { class: "switch-slider" }));
-    const proxy = createElement("label", { class: "row" }, "跨域图片代理模式", proxySwitch);
+    const proxyInput = createElement("input", {
+      id: "figmaProxyToggle", type: "checkbox", role: "switch",
+      "aria-labelledby": "figmaProxyLabel", "aria-describedby": "figmaProxyHint",
+    });
+    const proxy = createElement("label", { class: "settings-row settings-proxy" },
+      createElement("span", { class: "settings-copy" },
+        createElement("span", { id: "figmaProxyLabel" }, "跨域图片代理"),
+        createElement("span", { class: "hint", id: "figmaProxyHint" }, "缺图时通过代理重试。")),
+      createElement("span", { class: "switch" }, proxyInput,
+        createElement("span", { class: "switch-slider", "aria-hidden": "true" })));
 
     const concurrency = createElement("select", { id: "figmaProxyConcurrency" });
-    for (const value of ALLOWED) concurrency.append(createElement("option", { value }, value));
+    for (const value of ALLOWED) concurrency.append(createElement("option", { value }, `${value} 张`));
     const concurrencyRow = createElement("label", {
-      class: "row hidden", id: "figmaConcurrencyRow",
-    }, "图片采集并发", concurrency);
+      class: "settings-row settings-concurrency hidden", id: "figmaConcurrencyRow",
+    }, "同时补抓", createElement("span", { class: "settings-select" }, concurrency));
+    const imageSettings = createElement("details", { class: "image-settings" },
+      createElement("summary", {}, "图片设置", createElement("span", { class: "settings-state" })),
+      createElement("div", { class: "settings-body" }, proxy, concurrencyRow));
 
     const actions = createElement("div", { class: "actions", id: "figmaCaptureActions" },
       createButton("figmaScreenBtn", "当前屏", "", "capture-screen"),
@@ -239,10 +333,7 @@
       createElement("div", { class: "actions" },
         createButton("figmaRetryCopyBtn", "重新复制"),
         createButton("figmaClearHistory", "清空采集", "secondary")));
-    const hint = createElement("p", { class: "hint" }, "跨域图片加载失败时可开启代理。");
-    const body = createElement("div", { class: "body" }, actions, scope, scrollActions, status, result,
-      createElement("details", {},
-        createElement("summary", { class: "hint" }, "图片设置"), proxy, concurrencyRow, hint));
+    const body = createElement("div", { class: "body" }, actions, scope, scrollActions, status, result, imageSettings);
     return createElement("section", { id: ROOT_ID }, header, body);
   }
 
@@ -262,6 +353,7 @@
   const toggle = root.querySelector("#figmaProxyToggle");
   const concurrency = root.querySelector("#figmaProxyConcurrency");
   const concurrencyRow = root.querySelector("#figmaConcurrencyRow");
+  const proxyState = root.querySelector(".settings-state");
   const actions = root.querySelector("#figmaCaptureActions");
   const shortcutKeys = actions.querySelectorAll("kbd");
   const shortcutHelp = actions.querySelector(".shortcut-help");
@@ -746,6 +838,11 @@
     });
   }
 
+  function updateProxySettings() {
+    concurrencyRow.classList.toggle("hidden", !toggle.checked);
+    proxyState.textContent = toggle.checked ? "代理已开启" : "代理已关闭";
+  }
+
   toggle.disabled = concurrency.disabled = true;
   settingsWrite = chrome.storage.local.get({
     [STORAGE_PROXY_KEY]: false,
@@ -753,14 +850,14 @@
   }).then((settings) => {
     toggle.checked = Boolean(settings[STORAGE_PROXY_KEY]);
     concurrency.value = normalize(settings[STORAGE_CONCURRENCY_KEY]);
-    concurrencyRow.classList.toggle("hidden", !toggle.checked);
+    updateProxySettings();
   }).catch((error) => {
     showStatus(`读取设置失败 · ${error.message}`);
   }).finally(() => {
     if (!close.disabled) toggle.disabled = concurrency.disabled = false;
   });
   toggle.addEventListener("change", () => {
-    concurrencyRow.classList.toggle("hidden", !toggle.checked);
+    updateProxySettings();
     saveSetting({ [STORAGE_PROXY_KEY]: toggle.checked });
   });
   concurrency.addEventListener("change", () => {
