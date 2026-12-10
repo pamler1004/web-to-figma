@@ -150,6 +150,7 @@
         padding-inline: 7px;
         white-space: nowrap;
       }
+      #${ROOT_ID} #figmaScreenBtn { grid-column: 1 / -1; }
       #${ROOT_ID} .capture kbd {
         min-width: 0;
         opacity: 0.75;
@@ -218,7 +219,6 @@
 
     const actions = createElement("div", { class: "actions", id: "figmaCaptureActions" },
       createButton("figmaScreenBtn", "当前屏", "", "capture-screen"),
-      createButton("figmaScreenshotBtn", "截图复制", "secondary"),
       createButton("figmaSelectBtn", "选取元素", "secondary", "capture-element"),
       createButton("figmaCaptureBtn", "滚动采集", "secondary"),
       createElement("p", { class: "hint shortcut-help", hidden: "" },
@@ -410,11 +410,11 @@
       tray.append(button);
     }
 
-    const fullPreview = selected.image || selected.label === "当前屏";
+    const fullPreview = selected.label === "当前屏";
     const caption = selected.thumbnail ? (fullPreview ? "采集预览" : "可见部分预览") : "预览暂不可用";
     if (selected.thumbnail) preview.append(selected.thumbnail);
     preview.append(createElement("span", { class: "hint" }, caption));
-    const summary = [dimensions(selected), selected.image && "PNG 图片", selected.limitReason,
+    const summary = [dimensions(selected), selected.limitReason,
       selected.missingFrames ? `${selected.missingFrames} 个内嵌页面未能采集` : "",
       selected.missingAssets ? `${selected.missingAssets} 项素材缺失` : ""].filter(Boolean);
     const fonts = selected.fonts.slice(0, 3).join("、");
@@ -425,11 +425,11 @@
   function rememberCapture(capture) {
     const entry = { ...capture, number: ++history.sequence };
     history.entries.unshift(entry);
-    let bytes = (entry.image ?? entry.html).size;
+    let bytes = entry.html.size;
     let length = 1;
     while (length < MAX_RESULTS && length < history.entries.length) {
       const previous = history.entries[length];
-      bytes += (previous.image ?? previous.html).size;
+      bytes += previous.html.size;
       if (bytes > HISTORY_BUDGET) break;
       length++;
     }
@@ -438,7 +438,7 @@
     renderHistory();
   }
 
-  async function captureVisibleImage(type, mimeType) {
+  async function capturePreviewImage() {
     if (document.visibilityState !== "visible" || !document.hasFocus()) return null;
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
@@ -454,10 +454,10 @@
         }));
       });
       if (!painted || !document.hasFocus()) return null;
-      const image = await chrome.runtime.sendMessage({ type });
+      const image = await chrome.runtime.sendMessage({ type: "FIGMA_CAPTURE_PREVIEW" });
       if (!image || viewportWidth !== window.innerWidth || viewportHeight !== window.innerHeight) return null;
       const bytes = Uint8Array.from(atob(image.slice(image.indexOf(",") + 1)), (value) => value.charCodeAt(0));
-      return { blob: new Blob([bytes], { type: mimeType }), viewportWidth, viewportHeight };
+      return { blob: new Blob([bytes], { type: "image/jpeg" }), viewportWidth, viewportHeight };
     } finally {
       root.style.visibility = oldVisibility;
     }
@@ -475,7 +475,7 @@
   async function captureThumbnail(bounds) {
     if (!bounds) return null;
     try {
-      const shot = await captureVisibleImage("FIGMA_CAPTURE_PREVIEW", "image/jpeg");
+      const shot = await capturePreviewImage();
       if (!shot) return null;
       const bitmap = await createImageBitmap(shot.blob);
       try {
@@ -491,28 +491,13 @@
     }
   }
 
-  async function captureScreenshot() {
-    const shot = await captureVisibleImage("FIGMA_CAPTURE_SCREENSHOT", "image/png");
-    if (!shot) throw new Error("请保持此标签页在前台，再试一次。");
-    const bitmap = await createImageBitmap(shot.blob);
-    try {
-      return {
-        image: shot.blob, width: bitmap.width, height: bitmap.height, fonts: [],
-        thumbnail: makeThumbnail(bitmap, 0, 0, bitmap.width, bitmap.height),
-      };
-    } finally {
-      bitmap.close();
-    }
-  }
-
   async function writeClipboard(blob) {
     if (!document.hasFocus()) throw new Error("请回到采集页面后重新复制。");
     if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
-      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+      await navigator.clipboard.write([new ClipboardItem({ "text/html": blob })]);
       return;
     }
 
-    if (blob.type !== "text/html") throw new Error("此页面无法复制图片，请在 HTTPS 页面重试。");
     const text = await blob.text();
     const onCopy = (event) => {
       event.preventDefault();
@@ -533,8 +518,8 @@
     copying = true;
     updateControls();
     try {
-      await writeClipboard(entry.image ?? entry.html);
-      const copied = entry.image ? "已复制截图。" : entry.partial ? "已复制滚动到达的范围。" : "已复制。";
+      await writeClipboard(entry.html);
+      const copied = entry.partial ? "已复制滚动到达的范围。" : "已复制。";
       const missing = entry.missingAssets ? ` 有 ${entry.missingAssets} 项素材未能采集。` : "";
       const missingFrames = entry.missingFrames ? ` 有 ${entry.missingFrames} 个内嵌页面未能采集。` : "";
       showStatus(`${copied}回到 Figma 粘贴。${missing}${missingFrames}`);
@@ -582,11 +567,7 @@
       await settingsWrite;
       let capture;
       let label;
-      if (mode === "screenshot") {
-        label = "截图";
-        showStatus("正在截图…");
-        capture = await captureScreenshot();
-      } else if (mode === "element") {
+      if (mode === "element") {
         const frames = await prepareCaptureFrames();
         host.hidden = true;
         const element = await engine.pickElement(undefined, frames, { keyboard });
@@ -707,7 +688,6 @@
   window.addEventListener("resize", showScopeOutline, { signal: listeners.signal });
   window.addEventListener("scroll", showScopeOutline, { capture: true, signal: listeners.signal });
   root.querySelector("#figmaScreenBtn").addEventListener("click", () => runCapture("screen"));
-  root.querySelector("#figmaScreenshotBtn").addEventListener("click", () => runCapture("screenshot"));
   root.querySelector("#figmaSelectBtn").addEventListener("click", () => runCapture("element"));
   root.querySelector("#figmaCaptureBtn").addEventListener("click", () => {
     host.hidden = true;

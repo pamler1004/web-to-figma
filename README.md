@@ -1,6 +1,6 @@
 # Web to Figma
 
-A Chrome extension that copies web content as editable layers or a screenshot for Figma.
+A Chrome extension that copies web content as editable Figma layers.
 
 ## Install locally
 
@@ -14,8 +14,6 @@ A Chrome extension that copies web content as editable layers or a screenshot fo
 2. Choose **当前屏** (Current screen), **选取元素** (Select element), or **滚动采集** (Scroll capture). In element selection, hover over a component and use ↑ to select an outer container or ↓ to move back inside. Click to capture the highlighted element. Press Escape to exit.
 3. Scroll capture highlights its suggested area. Hover over the page to preview an area. Click the page or press Enter to confirm it, then choose **开始滚动** to begin. Press Escape to unlock a confirmed area or leave range selection. If you select the whole page on a fixed layout, the extension scrolls the main content area and includes the surrounding page in the capture. Pause, resume, stop and keep the reached range, or cancel to restore the original position without exporting. Automatic scrolling takes up to 24 steps. If the feed keeps growing, capture ends at the furthest point reached.
 4. When the panel confirms the copy, switch to Figma Design and paste. Review the exported dimensions, visible-area preview and missing assets in the results. The tray keeps up to six recent captures for this page, subject to a memory limit. Select one and click **重新复制** to copy it again without recapturing. Choose **清空采集** to clear the tray and reset the panel. Your last copy stays on the system clipboard.
-
-Choose **截图复制** (Copy screenshot) for canvas editors, maps, or other pages that are missing content in the layer capture. Pan and zoom to frame the content first. The extension copies the visible page as a PNG image and hides its panel during the screenshot. Paste it into Figma as a single image layer. The screenshot appears in the capture tray and can be copied again.
 
 ### Capture an open menu or hover state
 
