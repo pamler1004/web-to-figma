@@ -142,16 +142,20 @@
         cursor: pointer;
         transition: transform 0.08s ease, box-shadow 0.2s ease, background 0.15s ease;
       }
-      #${ROOT_ID} .capture kbd:not([hidden]) {
-        display: block;
-        width: fit-content;
-        max-width: 100%;
-        margin: 4px auto 0;
-        padding: 1px 5px;
-        border-radius: 4px;
-        background: color-mix(in srgb, currentColor 12%, transparent);
+      #${ROOT_ID} #figmaCaptureActions .capture {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding-inline: 7px;
+        white-space: nowrap;
+      }
+      #${ROOT_ID} .capture kbd {
+        min-width: 0;
+        opacity: 0.75;
         font: 11px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        overflow-wrap: anywhere;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       #${ROOT_ID} .shortcut-help { grid-column: 1 / -1; }
       #${ROOT_ID} .capture:hover { background: #1f2937; box-shadow: 0 6px 16px rgba(17, 24, 39, 0.2); }
@@ -643,7 +647,7 @@
       let missing = false;
       for (const key of shortcutKeys) {
         const shortcut = keys[key.dataset.command];
-        key.textContent = shortcut || "";
+        key.textContent = key.title = shortcut || "";
         key.hidden = !shortcut;
         if (!shortcut) missing = true;
       }
