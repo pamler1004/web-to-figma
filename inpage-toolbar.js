@@ -32,7 +32,8 @@
         position: fixed;
         top: 16px;
         right: 16px;
-        width: min(320px, calc(100vw - 32px));
+        width: min(322px, max(0px, calc(100vw - 32px)));
+        box-sizing: border-box;
         text-align: left;
         color-scheme: light;
         z-index: 2147483647;
@@ -42,7 +43,7 @@
         box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         color: #111827;
-        max-height: calc(100vh - 32px);
+        max-height: max(0px, calc(100vh - 32px));
         overflow: auto;
       }
       #${ROOT_ID} * { box-sizing: border-box; }
@@ -50,7 +51,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 10px 12px;
+        padding-right: 12px;
         border-bottom: 1px solid #e5e7eb;
         background: linear-gradient(180deg, #f9fafb 0%, #ffffff 100%);
       }
@@ -58,9 +59,25 @@
         display: inline-flex;
         align-items: center;
         gap: 6px;
+        flex: 1;
+        align-self: stretch;
+        padding: 10px 12px;
+        min-height: 40px;
         font-size: 13px;
         font-weight: 600;
+        cursor: grab;
+        touch-action: none;
+        user-select: none;
       }
+      .drag-shield {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        cursor: grabbing;
+        pointer-events: auto;
+      }
+      #${ROOT_ID}.dragging { user-select: none; }
+      #${ROOT_ID}.dragging .title { cursor: grabbing; }
       #${ROOT_ID} .title-logo {
         width: 16px;
         height: 16px;
@@ -283,7 +300,7 @@
 
   function createToolbar() {
     const icon = createElement("img", {
-      class: "title-logo", src: chrome.runtime.getURL("logo/icon16.png"), alt: "",
+      class: "title-logo", src: chrome.runtime.getURL("logo/icon16.png"), alt: "", draggable: "false",
     });
     const title = createElement("div", { class: "title" }, icon, "Web to Figma");
     const closeButton = createElement("button", {
@@ -345,10 +362,12 @@
   const root = createToolbar();
   shadow.adoptedStyleSheets = [createStyle()];
   const outline = createElement("div", { class: "outline hidden", "aria-hidden": "true" });
-  shadow.append(outline, root);
+  const dragShield = createElement("div", { class: "drag-shield hidden", "aria-hidden": "true" });
+  shadow.append(outline, dragShield, root);
   document.documentElement.appendChild(host);
   window.webToFigmaPanel = host;
 
+  const dragHandle = root.querySelector(".title");
   const close = root.querySelector(".close");
   const toggle = root.querySelector("#figmaProxyToggle");
   const concurrency = root.querySelector("#figmaProxyConcurrency");
@@ -376,6 +395,8 @@
   const engine = window.webToFigmaEngine;
   const history = window.webToFigmaHistory ||= { entries: [], selected: null, sequence: 0 };
   const listeners = new AbortController();
+  let drag;
+  let dragClickPointer;
   let control;
   let area;
   let choosingScope = false;
@@ -385,6 +406,95 @@
   let busy = false;
   let copying = false;
   let settingsWrite = Promise.resolve();
+
+  function placePanel(position) {
+    const { width, height } = root.getBoundingClientRect();
+    const left = Math.max(0, Math.min(position.left, window.innerWidth - width));
+    const top = Math.max(0, Math.min(position.top, window.innerHeight - height));
+    Object.assign(root.style, { left: `${left}px`, top: `${top}px`, right: "auto" });
+    return { left, top };
+  }
+
+  function endDrag() {
+    if (!drag) return;
+    const { pointerId } = drag;
+    drag = undefined;
+    root.classList.remove("dragging");
+    dragShield.classList.add("hidden");
+    if (dragHandle.hasPointerCapture(pointerId)) dragHandle.releasePointerCapture(pointerId);
+  }
+
+  function fitPanel() {
+    if (host.hidden) {
+      endDrag();
+    } else if (window.webToFigmaPanelPosition) {
+      placePanel(window.webToFigmaPanelPosition);
+    }
+  }
+
+  function stopDragEvent(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  dragHandle.addEventListener("pointerdown", (event) => {
+    if (drag || !event.isPrimary || event.button !== 0) return;
+    stopDragEvent(event);
+    const { left, top } = root.getBoundingClientRect();
+    drag = {
+      pointerId: event.pointerId,
+      offsetX: event.clientX - left,
+      offsetY: event.clientY - top,
+    };
+    dragClickPointer = event.pointerId;
+    clearScopeHover();
+    root.classList.add("dragging");
+    dragShield.classList.remove("hidden");
+    dragHandle.setPointerCapture(event.pointerId);
+  });
+  dragHandle.addEventListener("lostpointercapture", (event) => {
+    if (event.pointerId === drag?.pointerId) endDrag();
+  });
+
+  const captureDrag = { capture: true, signal: listeners.signal };
+  window.addEventListener("pointerdown", (event) => {
+    if (drag) {
+      stopDragEvent(event);
+    } else {
+      dragClickPointer = undefined;
+    }
+  }, captureDrag);
+  window.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== drag?.pointerId) return;
+    stopDragEvent(event);
+    window.webToFigmaPanelPosition = placePanel({
+      left: event.clientX - drag.offsetX,
+      top: event.clientY - drag.offsetY,
+    });
+  }, captureDrag);
+  for (const type of ["pointerup", "pointercancel"]) {
+    window.addEventListener(type, (event) => {
+      if (event.pointerId !== drag?.pointerId) return;
+      stopDragEvent(event);
+      endDrag();
+    }, captureDrag);
+  }
+  window.addEventListener("mousemove", (event) => {
+    if (drag) stopDragEvent(event);
+  }, captureDrag);
+  window.addEventListener("mouseup", (event) => {
+    if (dragClickPointer !== undefined && event.button === 0) stopDragEvent(event);
+  }, captureDrag);
+  // Chromium can still dispatch a click for a captured pointer after pointerup.
+  window.addEventListener("click", (event) => {
+    if (dragClickPointer === undefined || event.pointerId !== dragClickPointer) return;
+    dragClickPointer = undefined;
+    stopDragEvent(event);
+  }, captureDrag);
+  window.addEventListener("blur", endDrag, { signal: listeners.signal });
+  window.addEventListener("resize", fitPanel, { signal: listeners.signal });
+  const panelResize = new ResizeObserver(fitPanel);
+  panelResize.observe(root);
 
   function showStatus(message) {
     status.textContent = message;
@@ -736,10 +846,13 @@
       void runCapture(mode, { keyboard: true });
     } else if (!busy) {
       host.hidden = false;
+      fitPanel();
     }
   };
 
   close.addEventListener("click", () => {
+    endDrag();
+    panelResize.disconnect();
     clearScopeHover();
     listeners.abort();
     host.remove();
